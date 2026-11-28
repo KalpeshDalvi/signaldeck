@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cloudRunMonitorTarget, cloudRunRequestRows } from "../cloud-run-monitor";
+import { cloudRunMonitorHref, cloudRunMonitorTargets, cloudRunRequestRows, groupCloudRunTargets, selectCloudRunTarget } from "../cloud-run-monitor";
 
 const environment = {
   SIGNALDECK_WORKSPACE_ID: "spacical",
@@ -11,16 +11,36 @@ const environment = {
 };
 
 test("the Cloud Run monitor requires an explicitly isolated workspace and fixed service", () => {
-  assert.ok(cloudRunMonitorTarget(environment));
-  assert.equal(cloudRunMonitorTarget({ ...environment, SIGNALDECK_WORKSPACE_ID: "default" }), null);
-  assert.equal(cloudRunMonitorTarget({ ...environment, SIGNALDECK_CLOUD_RUN_MONITOR_SERVICE: 'a" OR severity>=ERROR' }), null);
-  assert.equal(cloudRunMonitorTarget({ ...environment, SIGNALDECK_CLOUD_RUN_MONITOR_LOG_VIEW:
-    "projects/unrelated-project/locations/global/buckets/logs/views/spacical" }), null);
+  assert.equal(cloudRunMonitorTargets(environment)[0]?.id, "spacical-interiors");
+  assert.deepEqual(cloudRunMonitorTargets({ ...environment, SIGNALDECK_WORKSPACE_ID: "default" }), []);
+  assert.deepEqual(cloudRunMonitorTargets({ ...environment, SIGNALDECK_CLOUD_RUN_MONITOR_SERVICE: 'a" OR severity>=ERROR' }), []);
+  assert.deepEqual(cloudRunMonitorTargets({ ...environment, SIGNALDECK_CLOUD_RUN_MONITOR_LOG_VIEW:
+    "projects/unrelated-project/locations/global/buckets/logs/views/spacical" }), []);
+});
+
+test("the picker resolves an opaque ID to a configured target and rejects unknown or repeated selections", () => {
+  const portal = { id: "portal", app: "Interiors", project: "example-production", region: "us-central1", service: "web" };
+  const preview = { ...portal, id: "preview", project: "example-preview" };
+  const billing = { ...portal, id: "billing", app: "Billing", service: "invoices",
+    logView: "projects/example-production/locations/global/buckets/requests/views/billing" };
+  const config = { ...environment, SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([portal, preview, billing]) };
+  const targets = cloudRunMonitorTargets(config);
+  assert.equal(selectCloudRunTarget(targets, undefined)?.id, "portal");
+  assert.equal(selectCloudRunTarget(targets, "preview")?.project, "example-preview");
+  assert.equal(selectCloudRunTarget(targets, "billing")?.logView, billing.logView);
+  assert.equal(selectCloudRunTarget(targets, ["portal", "preview"]), undefined);
+  assert.equal(selectCloudRunTarget(targets, "foreign-project"), undefined);
+  assert.equal(cloudRunMonitorHref("preview"), "/services/cloud-run-monitor?target=preview");
+  assert.deepEqual([...groupCloudRunTargets(targets)].map(([app, services]) => [app, services.map(service => service.id)]),
+    [["Interiors", ["portal", "preview"]], ["Billing", ["billing"]]]);
+  assert.deepEqual(cloudRunMonitorTargets({ ...config, SIGNALDECK_WORKSPACE_ID: "outside" }), []);
+  assert.deepEqual(cloudRunMonitorTargets({ ...config, SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([portal, portal]) }), []);
+  assert.deepEqual(cloudRunMonitorTargets({ ...config, SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: "invalid" }), []);
 });
 
 test("only in-window request status, duration and revision from the selected Cloud Run service reach the page", () => {
   const now = new Date("2026-11-28T22:00:00Z");
-  const target = cloudRunMonitorTarget(environment)!;
+  const [target] = cloudRunMonitorTargets(environment);
   const record = {
     insertId: "fixture-001",
     logName: "projects/example-project/logs/run.googleapis.com%2Frequests",

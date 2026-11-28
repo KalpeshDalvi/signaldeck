@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
 import { formatDuration, formatRate, summarizeServices } from "@/lib/analytics";
-import { cloudRunMonitorTarget } from "@/lib/cloud-run-monitor";
+import { cloudRunMonitorHref, cloudRunMonitorTargets, groupCloudRunTargets } from "@/lib/cloud-run-monitor";
 import { readTelemetry } from "@/lib/telemetry";
+import "./cloud-run-monitor/monitor.css";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ function latestKubernetesServices(records: Record[]) {
 }
 
 export default async function Services() {
-  const monitor = cloudRunMonitorTarget();
+  const cloudRunApps = groupCloudRunTargets(cloudRunMonitorTargets());
   const [traceRecords, kubeRecords] = await Promise.all([
     readTelemetry(500, "trace"),
     readTelemetry(500, "k8s_event"),
@@ -30,10 +31,21 @@ export default async function Services() {
   const clusterNames = [...new Set([...kubeServices.values()].map((record) => String(record.attributes["k8s.cluster.name"] ?? "unknown")))];
 
   return <>
-    <PageHeader eyebrow="APM + KUBERNETES" title="Services" description="Golden signals from real traces, enriched with live Kubernetes Service discovery.">
-      {monitor && <Link className="button" href="/services/cloud-run-monitor">Cloud Run requests</Link>}
-      <span className="pill healthy">{services.length} discovered{clusterNames.length ? ` · ${clusterNames.join(", ")}` : ""}</span>
+    <PageHeader eyebrow="MONITORING" title="Services" description="Choose a connected Cloud Run service or explore an application with traces.">
+      <span className="pill info">{services.length} with traces{clusterNames.length ? ` · ${clusterNames.join(", ")}` : ""}</span>
     </PageHeader>
+    {cloudRunApps.size > 0 && <article className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-title"><div><h2>Cloud Run requests</h2><p>Choose a service to read its request logs.</p></div></div>
+      {Array.from(cloudRunApps, ([app, targets]) => <section key={app} className="cloud-run-catalog-app">
+        <h3>{app}</h3>
+        <div className="cloud-run-catalog-links">
+          {targets.map(target => <Link className="button" href={cloudRunMonitorHref(target.id)} key={target.id}>
+            <span>{target.service}</span>
+            <small>{target.project} · {target.region}</small>
+          </Link>)}
+        </div>
+      </section>)}
+    </article>}
     <article className="panel premium-panel">
       {services.length ? <div className="table">
         <div className="row service-catalog-row heading"><span>Service</span><span>Status</span><span>Kubernetes</span><span>Namespace</span><span>Requests</span><span>Error rate</span><span>P95</span></div>
@@ -52,7 +64,7 @@ export default async function Services() {
             <span>{formatDuration(service.p95)}</span>
           </Link>;
         })}
-      </div> : <div className="empty-state"><h2>No services discovered</h2><p>Ingest trace events with a <code>service_name</code> to populate this catalog.</p></div>}
+      </div> : <div className="empty-state"><h2>No services with application traces</h2><p>Services appear here when this workspace receives their OpenTelemetry traces.</p></div>}
     </article>
   </>;
 }

@@ -1,14 +1,18 @@
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/AppShell";
 import { formatDuration, percentile } from "@/lib/analytics";
-import { cloudRunMonitorTarget, readCloudRunRequests } from "@/lib/cloud-run-monitor";
+import { cloudRunMonitorHref, cloudRunMonitorTargets, groupCloudRunTargets, readCloudRunRequests, selectCloudRunTarget } from "@/lib/cloud-run-monitor";
 import { formatCentralDateTime } from "@/lib/time";
 import "./monitor.css";
 
 export const dynamic = "force-dynamic";
 
-export default async function CloudRunMonitorPage() {
-  const target = cloudRunMonitorTarget();
+export default async function CloudRunMonitorPage({ searchParams }: {
+  searchParams: Promise<{ target?: string | string[] }>;
+}) {
+  const targets = cloudRunMonitorTargets();
+  const { target: targetId } = await searchParams;
+  const target = selectCloudRunTarget(targets, targetId);
   if (!target) notFound();
 
   const result = await readCloudRunRequests(target);
@@ -17,9 +21,20 @@ export default async function CloudRunMonitorPage() {
   const serverErrors = requests.filter(request => request.status >= 500).length;
 
   return <>
-    <PageHeader eyebrow="CLOUD RUN" title={target.service} description={`Read-only request monitoring in ${target.region}.`}>
-      <a className="button" href="/services/cloud-run-monitor">Refresh</a>
+    <PageHeader eyebrow="CLOUD RUN" title={target.service} description={`${target.app} · ${target.project} · ${target.region}`}>
+      <a className="button" href={cloudRunMonitorHref(target.id)}>Refresh</a>
     </PageHeader>
+    <form className="panel cloud-run-target-picker" action="/services/cloud-run-monitor" method="get">
+      <label htmlFor="cloud-run-target">App and service</label>
+      <select id="cloud-run-target" name="target" defaultValue={target.id} key={target.id}>
+        {Array.from(groupCloudRunTargets(targets), ([app, services]) => <optgroup key={app} label={app}>
+          {services.map(service => <option key={service.id} value={service.id}>
+            {service.service} · {service.project} · {service.region}
+          </option>)}
+        </optgroup>)}
+      </select>
+      <button type="submit">View requests</button>
+    </form>
     {result.status === "available" ? <>
       <div className="metrics cloud-run-monitor-stats">
         <article><span>Requests shown</span><strong>{requests.length}</strong></article>
