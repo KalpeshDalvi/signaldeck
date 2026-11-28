@@ -54,7 +54,7 @@ export default async function CorrelationPage({searchParams}:{searchParams:Promi
      Math.abs(Date.parse(s.observed_at)-Date.parse(precedingScaleChange.timestamp))<=5*60_000))
  );
  return <><PageHeader eyebrow="CORRELATION ENGINE" title="Incident correlation" description={networkFinding?"See what caused the failed request.":"Analyze live or historical application failures with traces, logs, Kubernetes state, and read-only audit evidence."}>{finding&&!networkFinding&&<span className={`pill ${finding.confidence==="High"?"critical":finding.confidence==="Medium"?"warning":"info"}`}>{candidates.length} {historical?"historical":"recent"} candidate{candidates.length===1?"":"s"} · heuristic score {displayScore}/100</span>}</PageHeader>
- {networkFinding&&primary&&<NetworkInvestigationSummary finding={networkFinding} service={primary.name} dependency={finding?.dependency}/>}
+ {networkFinding&&primary&&<NetworkInvestigationSummary finding={networkFinding} service={primary.name} dependency={finding?.dependency} environment={primary.environment}/>}
  <nav className="panel" style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",padding:12,marginBottom:18}} aria-label="Investigation window"><strong>Investigate</strong>{([[15,"15m"],[60,"1h"],[360,"6h"],[1440,"24h"],[10080,"7d"]] as const).map(([n,label])=><Link key={n} href={"/correlation?minutes="+n} className={!historical&&minutes===n?"pill healthy":"pill info"}>{label}</Link>)}</nav>
  <form action="/correlation" method="GET" className="panel" style={{marginBottom:18,padding:16,display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
   <label htmlFor="incident-utc" style={{fontWeight:600}}>Investigate historical incident (UTC)</label>

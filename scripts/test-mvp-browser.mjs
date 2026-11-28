@@ -333,12 +333,21 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.equal(await page.getByRole("heading", { name: "Causal model" }).isVisible(), false);
       await page.setViewportSize({ width: 390, height: 844 });
       assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
-      const evidenceDisclosure = panel.getByText("Show evidence and technical details", { exact: true });
+      const evidenceDisclosure = panel.getByText("Open technical RCA", { exact: true });
       await evidenceDisclosure.focus();
       await page.keyboard.press("Enter");
       await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
       await panel.getByText(/firewall with Pod source 10\.52\.4\.17, outside 10\.10\.0\.0\/24/).waitFor();
       await panel.getByText(/while preserving the approved firewall source range/).waitFor();
+      await panel.getByRole("heading", { name: "Evidence chain" }).waitFor();
+      const comparison = panel.locator("figure");
+      await comparison.getByRole("heading", { name: "Observed traffic paths" }).waitFor();
+      const failedPath = comparison.locator(".rca-path-denied");
+      const controlPath = comparison.locator(".rca-path-allowed");
+      await failedPath.getByText("10.52.4.17:41501", { exact: true }).waitFor();
+      await failedPath.getByRole("link", { name: "HTTP 500" }).waitFor();
+      await controlPath.getByText("10.10.0.14:41502", { exact: true }).waitFor();
+      await controlPath.getByRole("link", { name: "HTTP 200" }).waitFor();
       assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
       await page.setViewportSize({ width: 1280, height: 720 });
       const { rows: policy } = await db.query(`
@@ -362,18 +371,25 @@ test("disposable browser completes a linked incident and retains its resolution 
       await sendObservations(partial.payload.resourceLogs[0].scopeLogs[0].logRecords);
       await page.reload();
       await panel.getByText("We confirmed the firewall block. The GKE setting behind it is still unknown.").waitFor();
+      await panel.getByText("Open technical RCA", { exact: true }).click();
+      await panel.getByText("GKE setting remains unverified", { exact: true }).waitFor();
+      assert.equal(await panel.getByRole("link", { name: "GKE configuration record" }).count(), 0);
       const complete = buildEgressEvidence(autopilot.attempts, autopilot.entries, autopilot.snapshot);
       assert.equal(complete.status, "policy_observed");
       const normalized = complete.payload.resourceLogs[0].scopeLogs[0].logRecords;
       await sendObservations([normalized.at(-1)]);
       await page.reload();
       await panel.getByRole("heading", { name: "checkout could not reach payments" }).waitFor();
-      await panel.getByText("Show evidence and technical details", { exact: true }).click();
+      await panel.getByText("Open technical RCA", { exact: true }).click();
       await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
       await panel.getByText(/GKE Autopilot NoSNAT policy preserved the Pod source for this destination/).first().waitFor();
       await panel.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
       await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
-      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. The plain-language summary opened technical evidence by keyboard at phone width and rejected unrelated network evidence.");
+      await panel.getByText("198.51.100.23/32", { exact: true }).waitFor();
+      await panel.getByRole("link", { name: "GKE configuration record", exact: true }).click();
+      const targeted = panel.locator(".rca-source-list li:target");
+      await targeted.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
+      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. The technical RCA compared the observed flows at phone width and linked its evidence chain to the original records.");
     } finally {
       await browser.close();
     }

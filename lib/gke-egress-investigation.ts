@@ -71,6 +71,11 @@ function firewallDecision(decisions: Observation[], probe: Observation, tuple: F
     ? matching[0] : null;
 }
 
+function firewallRule(record: Observation) {
+  const name = record.attributes["gcp.firewall.rule"];
+  return typeof name === "string" && name ? name : undefined;
+}
+
 function evidence(record: Observation, message: string) {
   return { id: record.id, time: record.observed_at, service: record.service_name, traceId: record.trace_id, message, upstreamRef: String(record.attributes["signaldeck.network.source_ref"] ?? "") || undefined };
 }
@@ -152,11 +157,16 @@ export function investigateGkeEgress(
       const configurationFinding = disabledStandardSnat
         ? "GKE Standard had default SNAT disabled and no IP masquerade agent at failure time."
         : autopilotNoSnat ? "The GKE Autopilot NoSNAT policy preserved the Pod source for this destination." : null;
+      const verifiedPolicy = snapshot && configurationFinding
+        ? autopilotNoSnat && typeof noSnatRange === "string"
+          ? { evidenceId: snapshot.id, mode: "autopilot" as const, destinationRange: noSnatRange }
+          : { evidenceId: snapshot.id, mode: "standard" as const }
+        : undefined;
       const endpoint = `${failedFlow.destination}:${failedFlow.destinationPort}`;
       const sources = [
         evidence({ ...failedTrace, id: failedTrace.id }, "Failed dependency span matched by trace, span, and destination."),
         evidence(failed, `The probe timed out. The observed source was Pod IP ${pod} for ${endpoint}.`),
-        evidence(denied, `Firewall denied ${pod}. The permitted source range was ${cidr}.`),
+        evidence(denied, `The firewall denied Pod source ${pod}. The allow rule matched by the control listed source range ${cidr}.`),
         evidence(control, `The same Pod reached ${endpoint} when the observed source was node IP ${node}.`),
         evidence(allowed, `Firewall allowed node IP ${node} within ${cidr}.`),
       ];
@@ -171,6 +181,31 @@ export function investigateGkeEgress(
         conclusion: configurationFinding ? "policy_corroborated" : "firewall_mismatch",
         initiatingChange: "Unverified",
         applicationControlPassed: applicationRecovered,
+        networkComparison: {
+          destination: endpoint,
+          allowedSourceRange: cidr,
+          operation: typeof route === "string" && route && typeof method === "string" && method ? `${method} ${route}` : undefined,
+          failedSpanId: failedTrace.id,
+          failed: {
+            sourceIp: pod,
+            sourcePort: failedFlow.sourcePort,
+            probeEvidenceId: failed.id,
+            firewallEvidenceId: denied.id,
+            firewallRule: firewallRule(denied),
+            application: applicationRecovered && original?.id && original.status_code
+              ? { status: original.status_code, evidenceId: original.id } : undefined,
+          },
+          control: {
+            sourceIp: node,
+            sourcePort: controlFlow.sourcePort,
+            probeEvidenceId: control.id,
+            firewallEvidenceId: allowed.id,
+            firewallRule: firewallRule(allowed),
+            application: applicationRecovered && subsequent?.id && subsequent.status_code
+              ? { status: subsequent.status_code, evidenceId: subsequent.id } : undefined,
+          },
+          policy: verifiedPolicy,
+        },
         cause: configurationFinding ? "GKE Pod traffic lacked IP masquerading" : "Pod egress source outside the firewall allowlist",
         mechanism: `The failed flow reached the firewall with Pod source ${pod}, outside ${cidr}. The same endpoint accepted the node-source control from ${node}.` +
           (configurationFinding ? " " + configurationFinding : ""),

@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import type { RootCauseInvestigation } from "@/lib/root-cause-investigation";
-import { formatCentralDateTime } from "@/lib/time";
+import { NetworkInvestigationReport } from "./NetworkInvestigationReport";
 
-export function NetworkInvestigationSummary({ finding, service, dependency }: {
+export function NetworkInvestigationSummary({ finding, service, dependency, environment }: {
   finding: RootCauseInvestigation;
   service: string;
   dependency?: string;
+  environment: string;
 }) {
   const policySupported = finding.conclusion === "policy_corroborated";
   return (
@@ -36,33 +37,12 @@ export function NetworkInvestigationSummary({ finding, service, dependency }: {
         </div>
       </dl>
       <p className="rca-summary-change"><strong>What started it</strong> The change that led to the failure is still unknown.</p>
-      <details className="rca-disclosure">
-        <summary>Show evidence and technical details</summary>
-        <div className="rca-disclosure-body">
-          <h3>{finding.cause}</h3>
-          <p>{finding.mechanism}</p>
-          <ul className="list rca-source-list" aria-label="Source records">
-            {finding.evidence.map(record => (
-              <li className="list-item" key={record.id}>
-                <div>
-                  <strong>{record.service} · {formatCentralDateTime(record.time)}</strong>
-                  <p>{record.message}</p>
-                  <small>Source ID: {record.id}</small>
-                  {record.traceId && <small>Trace: {record.traceId}</small>}
-                  {record.upstreamRef && <small>Original record: {record.upstreamRef}</small>}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <dl className="rca-summary-findings">
-            <div><dt>Immediate recovery</dt><dd>{finding.recovery}</dd></div>
-            <div><dt>Permanent fix</dt><dd>{finding.permanentFix}</dd></div>
-            <div><dt>Prevent recurrence</dt><dd>{finding.prevention}</dd></div>
-            <div><dt>Verify the fix</dt><dd>{finding.validation}</dd></div>
-          </dl>
-          <p>{finding.limitations}</p>
-        </div>
-      </details>
+      {finding.networkComparison && (
+        <details className="rca-disclosure">
+          <summary>Open technical RCA</summary>
+          <NetworkInvestigationReport finding={finding} comparison={finding.networkComparison} environment={environment} />
+        </details>
+      )}
     </article>
   );
 }

@@ -1,11 +1,33 @@
 import type { TelemetryRecord } from "./telemetry";
 import { investigateGkeEgress } from "./gke-egress-investigation";
 
+export type NetworkAttempt = {
+  sourceIp: string;
+  sourcePort: number;
+  probeEvidenceId: string;
+  firewallEvidenceId: string;
+  firewallRule?: string;
+  application?: { status: number; evidenceId: string };
+};
+
+export type NetworkComparison = {
+  destination: string;
+  allowedSourceRange: string;
+  operation?: string;
+  failedSpanId: string;
+  failed: NetworkAttempt;
+  control: NetworkAttempt;
+  policy?: { evidenceId: string } & (
+    { mode: "standard" } | { mode: "autopilot"; destinationRange: string }
+  );
+};
+
 export type RootCauseInvestigation = {
   source: "Kubernetes" | "Application logs" | "Network observations";
   conclusion?: "firewall_mismatch" | "policy_corroborated";
   initiatingChange?: "Unverified";
   applicationControlPassed?: boolean;
+  networkComparison?: NetworkComparison;
   cause: string;
   mechanism: string;
   recovery: string;
