@@ -18,12 +18,12 @@ export function gkeEgressFixture(mode = "STANDARD") {
   const resource = { attributes: [attribute("service.name", "checkout"), attribute("deployment.environment", "lab")] };
   const toAttrs = attrs => Object.entries(attrs).map(([key, value]) => attribute(key, value));
 
-  function record(name, body, attrs, offset, traceId) {
+  function record(name, body, attrs, offset, traceId, spanId) {
     logs.push({
-      ...(traceId && { traceId }),
+      ...(traceId && { traceId, spanId }),
       timeUnixNano: timestamp(offset), severityNumber: 9,
       body: { stringValue: body },
-      attributes: toAttrs({ "event.name": name, ...attrs }),
+      attributes: toAttrs({ "event.name": name, "signaldeck.network.source_ref": "fixture:" + name + ":" + offset, ...attrs }),
     });
   }
 
@@ -33,6 +33,7 @@ export function gkeEgressFixture(mode = "STANDARD") {
     const accepted = observedSource.startsWith("10.10.0.");
     const traceId = randomBytes(16).toString("hex");
     const parent = randomBytes(8).toString("hex");
+    const child = randomBytes(8).toString("hex");
     const flow = {
       ...scope, ...endpoint,
       "source.address": observedSource, "source.port": sourcePort,
@@ -43,7 +44,7 @@ export function gkeEgressFixture(mode = "STANDARD") {
       attributes: toAttrs({ "http.response.status_code": accepted ? 200 : 500, "http.route": "/checkout",
         "http.request.method": "POST" }),
     }, {
-      traceId, spanId: randomBytes(8).toString("hex"), parentSpanId: parent, kind: 3, name: "Connect payments",
+      traceId, spanId: child, parentSpanId: parent, kind: 3, name: "Connect payments",
       startTimeUnixNano: timestamp(offset + 1), endTimeUnixNano: timestamp(offset + (accepted ? 18 : 680)),
       ...(accepted ? {} : { status: { code: 2 } }),
       attributes: toAttrs({ "server.address": "payments", ...endpoint }),
@@ -52,7 +53,7 @@ export function gkeEgressFixture(mode = "STANDARD") {
       ...flow, "k8s.pod.uid": "fixture-pod",
       "k8s.pod.ip": source, "k8s.node.ip": node,
       "network.probe.result": accepted ? "connected" : "timeout",
-    }, offset + 15, traceId);
+    }, offset + 15, traceId, child);
     record("signaldeck.network.firewall_decision", "Firewall flow observation", {
       ...flow, "network.firewall.verdict": accepted ? "ALLOW" : "DENY", "network.firewall.allowed_source_cidr": "10.10.0.0/24",
     }, offset + 30);
@@ -71,5 +72,48 @@ export function gkeEgressFixture(mode = "STANDARD") {
     traces: { resourceSpans: [{ resource, scopeSpans: [{ spans }] }] },
     logs: { resourceLogs: [{ resource, scopeLogs: [{ logRecords: logs }] }] },
     simulated: { failureAccepted: failure.accepted, controlAccepted: control.accepted, failureId: failure.traceId, controlId: control.traceId },
+  };
+}
+
+export function rawGkeEgressFixture() {
+  const fixture = gkeEgressFixture("AUTOPILOT");
+  const [policy, failedProbe, , controlProbe] = fixture.logs.resourceLogs[0].scopeLogs[0].logRecords;
+  const receiver = { project: "fixture-project", instance: "fixture-destination", zone: "us-central1-a" };
+  const toIso = nanos => new Date(Number(BigInt(nanos) / 1_000_000n)).toISOString();
+  const attempt = probe => {
+    const value = key => Object.values(probe.attributes.find(attr => attr.key === key).value)[0];
+    return {
+      traceId: probe.traceId, spanId: probe.spanId, at: toIso(probe.timeUnixNano),
+      cluster: value("k8s.cluster.uid"), node: value("k8s.node.name"), podUid: value("k8s.pod.uid"),
+      namespace: "fixture-namespace", service: "checkout", environment: "lab",
+      podIp: value("k8s.pod.ip"), nodeIp: value("k8s.node.ip"),
+      sourcePort: Number(value("source.port")), destIp: value("destination.address"),
+      destPort: Number(value("destination.port")), result: value("network.probe.result"),
+    };
+  };
+  const failed = attempt(failedProbe);
+  const control = attempt(controlProbe);
+  const log = (probe, source, action) => ({
+    logName: `projects/${receiver.project}/logs/compute.googleapis.com%2Ffirewall`,
+    insertId: "fixture-firewall-" + action.toLowerCase(),
+    timestamp: probe.at,
+    jsonPayload: {
+      connection: { src_ip: source, src_port: probe.sourcePort, dest_ip: probe.destIp, dest_port: probe.destPort, protocol: 6 },
+      disposition: action === "DENY" ? "DENIED" : "ALLOWED",
+      instance: { project_id: receiver.project, instance_name: receiver.instance, zone: receiver.zone },
+      rule_details: {
+        direction: "ingress", action, reference: "network:fixture/firewall:fixture-" + action.toLowerCase(),
+        source_range: [action === "DENY" ? "0.0.0.0/0" : "10.10.0.0/24"],
+      },
+    },
+  });
+  return {
+    traces: fixture.traces,
+    attempts: { receiver, failed, control },
+    entries: [log(failed, failed.podIp, "DENY"), log(control, control.nodeIp, "ALLOW")],
+    snapshot: { autopilot: true, cluster: failed.cluster, capturedAt: toIso(policy.timeUnixNano), policies: [{
+      metadata: { name: "default", uid: "fixture-nat-policy", resourceVersion: "42" },
+      spec: { action: "NoSNAT", destinations: [{ cidr: "198.51.100.23/32" }] },
+    }] },
   };
 }

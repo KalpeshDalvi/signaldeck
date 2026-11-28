@@ -13,6 +13,15 @@ const WORKSPACE_ID = process.env.SIGNALDECK_WORKSPACE_ID || "default";
 const dbConfig = DATABASE_URL ? {connectionString:DATABASE_URL} : {host:PGHOST, database:PGDATABASE, user:PGUSER, password:PGPASSWORD};
 const pool = new pg.Pool({...dbConfig, max:3, idleTimeoutMillis:30000, connectionTimeoutMillis:5000, statement_timeout:10000});
 const INGESTION_KEY = process.env.SIGNALDECK_INGESTION_KEY;
+const NETWORK_EVIDENCE_KEY = process.env.SIGNALDECK_NETWORK_EVIDENCE_KEY;
+const NETWORK_EVIDENCE_ENABLED = Boolean(NETWORK_EVIDENCE_KEY) && NETWORK_EVIDENCE_KEY !== INGESTION_KEY;
+const NETWORK_ROUTE = "/v1/network-evidence";
+const NETWORK_PROVENANCE = "signaldeck.network.verified_origin";
+const networkEvents = new Map([
+  ["signaldeck.network.egress_probe", "instrumented_probe"],
+  ["signaldeck.network.firewall_decision", "gcp_firewall_log"],
+  ["signaldeck.gke.snat_snapshot", "gke_policy_read"],
+]);
 // Enable only after 003_durable_investigations.sql is applied and verified.
 const ARCHIVE_ENABLED = process.env.SIGNALDECK_ARCHIVE_ENABLED === "true";
 
@@ -100,11 +109,25 @@ function normalizeMetrics(payload) {
 const MAX_BYTES = 1024 * 1024;
 const MAX_RECORDS = 500;
 const FIELDS = ["workspace_id","signal_type","service_name","environment","severity","message","trace_id","span_id","parent_span_id","duration_ms","status_code","attributes","observed_at"];
-function authorized(header) {
-  if (typeof header !== "string" || !header.startsWith("Bearer ")) return false;
-  const provided=Buffer.from(header.slice(7)), expected=Buffer.from(INGESTION_KEY);
+function authorized(header, key) {
+  if (!key || typeof header !== "string" || !header.startsWith("Bearer ")) return false;
+  const provided=Buffer.from(header.slice(7)), expected=Buffer.from(key);
   return provided.length===expected.length && timingSafeEqual(provided,expected);
 }
+function markNetworkEvidence(records, trusted) {
+  for (const record of records) {
+    const attrs = record.attributes;
+    delete attrs[NETWORK_PROVENANCE];
+    if (!trusted) continue;
+    const origin = networkEvents.get(attrs["event.name"]);
+    const reference = attrs["signaldeck.network.source_ref"];
+    if (record.signal_type !== "log" || !origin ||
+        typeof reference !== "string" || !/^[A-Za-z0-9_:/.@-]{1,320}$/.test(reference)) return false;
+    attrs[NETWORK_PROVENANCE] = origin;
+  }
+  return true;
+}
+
 async function save(records) {
   if (!records.length) return;
   if (records.length > MAX_RECORDS) {const e=new Error("batch_limit_exceeded");e.status=413;throw e;}
@@ -176,13 +199,19 @@ const server = http.createServer(async (req,res)=>{
       return json(res, 200, {status: "ready", archive_enabled: ARCHIVE_ENABLED});
     }
     if (req.method !== "POST") return json(res,405,{error:"method_not_allowed"});
-    if (!authorized(req.headers.authorization)) return json(res,401,{error:"unauthorized"});
+    const trustedNetwork = req.url === NETWORK_ROUTE;
+    if (trustedNetwork && !NETWORK_EVIDENCE_ENABLED) return json(res,401,{error:"unauthorized"});
+    const key = trustedNetwork ? NETWORK_EVIDENCE_KEY : INGESTION_KEY;
+    if (!authorized(req.headers.authorization, key)) return json(res,401,{error:"unauthorized"});
     const bodyText = await readBody(req); const payload = bodyText ? JSON.parse(bodyText) : {};
     let records;
     if (req.url === "/v1/traces" || req.url === "/api/otel/v1/traces") records = normalizeTraces(payload);
-    else if (req.url === "/v1/logs" || req.url === "/api/otel/v1/logs") records = normalizeLogs(payload);
+    else if (trustedNetwork || req.url === "/v1/logs" || req.url === "/api/otel/v1/logs") records = normalizeLogs(payload);
     else if (req.url === "/v1/metrics" || req.url === "/api/otel/v1/metrics") records = normalizeMetrics(payload);
     else return json(res,404,{error:"not_found"});
+    if (!markNetworkEvidence(records, trustedNetwork) || (trustedNetwork && !records.length)) {
+      return json(res, 400, {error:"invalid_network_evidence"});
+    }
     await save(records);
     return json(res,202,{backend:"postgresql",accepted:records.length});
   } catch (err) {

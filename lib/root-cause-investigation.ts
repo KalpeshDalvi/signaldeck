@@ -3,13 +3,16 @@ import { investigateGkeEgress } from "./gke-egress-investigation";
 
 export type RootCauseInvestigation = {
   source: "Kubernetes" | "Application logs" | "Network observations";
+  conclusion?: "firewall_mismatch" | "policy_corroborated";
+  initiatingChange?: "Unverified";
+  controlResult?: string;
   cause: string;
   mechanism: string;
   recovery: string;
   permanentFix: string;
   prevention: string;
   validation: string;
-  evidence: { id: string; time: string; service: string; message: string; traceId?: string }[];
+  evidence: { id: string; time: string; service: string; message: string; traceId?: string; upstreamRef?: string }[];
   limitations: string;
 };
 
@@ -73,7 +76,10 @@ export function investigateRootCause(
     scope.has(r.service_name.toLowerCase()) &&
     ((r.status_code ?? 0) >= 500 || r.severity?.toUpperCase() === "ERROR")
   );
-  const egress = investigateGkeEgress(records, failedTraces.filter(trace => trace.service_name === serviceNames[0]));
+  const egress = investigateGkeEgress(records, failedTraces.filter(trace => {
+    const peer = trace.attributes["server.address"] ?? trace.attributes["peer.service"];
+    return trace.service_name === serviceNames[0] && typeof peer === "string" && scope.has(peer.toLowerCase());
+  }));
   if (egress) return egress;
 
   // Require a matching failed request close to the unhealthy Kubernetes state;

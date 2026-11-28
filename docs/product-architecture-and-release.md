@@ -90,15 +90,30 @@ The saved investigation page downloads a Markdown draft with the original eviden
 
 ## GKE egress correlation
 
-The Correlation page can use normalized OTLP observations to distinguish a firewall source mismatch from a verified configuration mechanism. The browser fixture exercises the application through ingest, PostgreSQL, the scoped read API, and the dashboard using a simulated firewall. It sends observed fields without a diagnosis label.
+The Correlation page evaluates an application dependency span, paired destination-side firewall decisions, and an incident-time GKE policy observation. The application span must match the instrumented TCP attempt by trace ID, span ID, and destination. The failed attempt uses the Pod IP and the successful control uses the node IP. The dashboard cites stored IDs and original source references.
 
-- `signaldeck.network.egress_probe` records a TCP address and port tuple, cluster and node identifiers, Pod UID and IP, node IP, result, and the application trace ID.
-- `signaldeck.network.firewall_decision` records the same TCP tuple, cluster and node, the allow or deny verdict, and the applicable permitted source CIDR.
-- `signaldeck.gke.snat_snapshot` records the observed GKE configuration in the same cluster and node scope. Standard evidence uses the actual default SNAT setting and the presence of an IP masquerade agent. Autopilot evidence uses a matching destination from an effective `NoSNAT` policy. [GKE IP masquerading behavior](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/ip-masquerade-agent)
+- The firewall mismatch requires exact TCP tuples, the same Pod, node and destination, and a matched allow rule whose IPv4 source ranges exclude the failed Pod IP. The application control is shown separately and requires a matched HTTP 2xx for the same route and method.
+- Mechanism corroboration also requires a fresh pre-failure policy snapshot for the same cluster. Autopilot uses a matching `NoSNAT` destination. Standard uses the actual default SNAT setting and the presence of an IP masquerade agent. The initiating change remains unverified pending separate audit evidence. [GKE IP masquerading behavior](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/ip-masquerade-agent)
+- The private ingest service accepts normalized observations at `POST /v1/network-evidence` only when `SIGNALDECK_NETWORK_EVIDENCE_KEY` is configured and differs from its general OTLP key. The endpoint uses the existing Cloud Run authentication boundary and stamps the record origin after authorization. The ordinary OTLP endpoint removes that stamp. Scope the dedicated credential to a controlled evidence producer. Network observations in Correlation follow raw telemetry retention.
 
-The failed request must have a matched deny using the Pod IP, and a control from the same Pod and endpoint must have a matched allow using the node IP. The dashboard cites original telemetry IDs. Without matching GKE configuration evidence the result stops at the source mismatch. The initiating change or actor requires separate evidence.
+### Read-only collection
 
-This path consumes normalized observations. Live collection and source provenance for packet, firewall, and GKE configuration observations must be verified before relying on this scenario in a live cluster. The simulation does not change network policy and does not require Vertex AI.
+`node scripts/collect-gke-egress.mjs snapshot PROJECT REGION CLUSTER` reads the cluster ID and policy list before a test window. It outputs the capture time and the selected policy fields without credentials. Use the reported cluster ID in the instrumented probe records.
+
+`node scripts/collect-gke-egress.mjs collect ATTEMPTS_JSON [SNAPSHOT_JSON]` reads destination VPC Firewall Rules Logging within a bounded connection window and emits a normalized OTLP body. It performs read-only requests and never submits evidence. Keep the input and output in a restricted local directory. The input is an object with:
+
+| Field | Contents |
+|---|---|
+| `receiver` | Destination firewall VM's `project`, `instance` and `zone` |
+| `failed`, `control` | Instrumented observations with `traceId`, `spanId`, UTC `at`, `cluster`, `node`, `podUid`, `namespace`, `service`, `environment`, `podIp`, `nodeIp`, `sourcePort`, `destIp`, `destPort` and `result` (`timeout` or `connected`) |
+
+The collection command supports destination-side GCP VPC firewall connection logs for TCP/IPv4. It requires an instrumented tuple that can be matched exactly. If source ports changed in transit, the match is ambiguous, logging metadata is incomplete, or the two verdicts are unavailable, it emits no evidence. A policy observed after the failure cannot establish incident-time configuration. [VPC firewall record format](https://docs.cloud.google.com/vpc/docs/vpc-log-format)
+
+### Accuracy validation
+
+`npm run test:egress-rca` replays labeled scenarios through the same normalization and cause-matching functions. The labels stay in the test harness. Product Validation also exercises the production dashboard, private ingest and read services, and disposable PostgreSQL in Chromium. The browser verifies that ordinary OTLP cannot confer origin and that the dashboard shows original source references, the evidence boundary and control result.
+
+Measure precision and coverage independently on responder-labeled, held-out cases before publishing an accuracy claim. Track supported cases, partial findings and abstentions. Keep the evaluated population, mechanism, evidence available at decision time, sample size, and initiating-change accuracy in the release record. A passing synthetic suite establishes regression coverage. An approved lab trial and a separate shadow evaluation are required to establish live performance. Keep Vertex AI disabled for these checks.
 
 ## Cloud cost policy
 
