@@ -40,4 +40,3 @@ export function analyzeEgressReplay(fixture, payload, trusted = true) {
   const peer = dependency?.["server.address"] ?? dependency?.["peer.service"];
   return investigateRootCause(records, [failed.service, peer].filter(name => typeof name === "string" && name), failed.environment);
 }
-
