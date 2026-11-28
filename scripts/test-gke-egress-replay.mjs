@@ -1,40 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import test from "node:test";
-import { investigateRootCause } from "../lib/root-cause-investigation.ts";
+import { analyzeEgressReplay } from "./gke-egress-replay.mjs";
 import { rawGkeEgressFixture } from "./fixtures/gke-egress.mjs";
 import { buildEgressEvidence } from "./gke-egress-evidence.mjs";
-
-const toIso = nanos => new Date(Number(BigInt(nanos) / 1_000_000n)).toISOString();
-const unpack = attrs => Object.fromEntries(attrs.map(({ key, value }) => [key, Object.values(value)[0]]));
-const knownOrigin = {
-  "signaldeck.network.egress_probe": "instrumented_probe",
-  "signaldeck.network.firewall_decision": "gcp_firewall_log",
-  "signaldeck.gke.snat_snapshot": "gke_policy_read",
-};
-
-function analyze(fixture, payload, trusted) {
-  const scope = { workspace_id: "default", environment: "lab", service_name: "checkout" };
-  const records = fixture.traces.resourceSpans[0].scopeSpans[0].spans.map(span => {
-    const attributes = { ...unpack(span.attributes), "otel.span.kind": span.kind };
-    return { ...scope, attributes, id: span.spanId, signal_type: "trace", message: span.name,
-      trace_id: span.traceId, span_id: span.spanId, parent_span_id: span.parentSpanId,
-      status_code: Number(attributes["http.response.status_code"] ?? 0),
-      severity: span.status?.code === 2 ? "ERROR" : "INFO", observed_at: toIso(span.startTimeUnixNano) };
-  });
-  for (const log of payload?.resourceLogs[0].scopeLogs[0].logRecords ?? []) {
-    const attributes = unpack(log.attributes);
-    if (trusted) attributes["signaldeck.network.verified_origin"] = knownOrigin[attributes["event.name"]];
-    records.push({ ...scope, attributes, id: attributes["signaldeck.network.source_ref"],
-      signal_type: "log", message: log.body.stringValue, trace_id: log.traceId, span_id: log.spanId,
-      observed_at: toIso(log.timeUnixNano) });
-  }
-  if (fixture.applicationError) {
-    records.push({ ...scope, id: "competing-application-log", signal_type: "log",
-      message: fixture.applicationError, attributes: {}, severity: "ERROR",
-      trace_id: fixture.attempts.failed.traceId, observed_at: fixture.attempts.failed.at });
-  }
-  return investigateRootCause(records, ["checkout", "payments"], "lab");
-}
 
 const cases = [
   ["one destination in the pre-failure policy", "policy_corroborated", () => {}],
@@ -82,7 +55,7 @@ test("Autopilot blind replays score the policy mechanism separately from partial
     const fixture = rawGkeEgressFixture();
     arrange(fixture);
     const { payload } = buildEgressEvidence(fixture.attempts, fixture.entries, fixture.snapshot);
-    const result = analyze(fixture, payload, fixture.trusted !== false);
+    const result = analyzeEgressReplay(fixture, payload, fixture.trusted !== false);
     const actual = result?.conclusion ?? "unverified";
     assert.equal(actual, expected, label);
     if (fixture.applicationError) assert.equal(result?.cause, "Dependency DNS resolution failure");
@@ -106,4 +79,23 @@ test("rejects incompatible workloads and unbounded provider results", () => {
   assert.throws(() => buildEgressEvidence(fixture.attempts, Array(201).fill(fixture.entries[0]), fixture.snapshot), /bounds/);
   fixture.attempts.control.podUid = "changed-pod";
   assert.throws(() => buildEgressEvidence(fixture.attempts, fixture.entries, fixture.snapshot), /comparable/);
+});
+
+test("held-out evaluator includes missing evidence in its coverage denominator", async t => {
+  const temp = await mkdtemp(join(tmpdir(), "signaldeck-egress-score-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const evidence = join(temp, "observations.json");
+  const labels = join(temp, "labels.json");
+  await writeFile(evidence, JSON.stringify([{ id: "with-observations", ...rawGkeEgressFixture() }, { id: "missing-observations" }]));
+  await writeFile(labels, JSON.stringify([
+    { id: "with-observations", mechanism: "autopilot_no_snat" },
+    { id: "missing-observations", mechanism: "autopilot_no_snat" },
+  ]));
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--import", "tsx", "scripts/evaluate-gke-egress.mjs", evidence, labels,
+  ]);
+  assert.deepEqual(JSON.parse(stdout), {
+    cases: 2, corroborated: 1, correct: 1, falseCorroborations: 0,
+    firewallMismatchOnly: 0, unverified: 1, precision: 1, coverage: 0.5, sensitivity: 0.5,
+  });
 });

@@ -113,6 +113,8 @@ The collection command supports destination-side GCP VPC firewall connection log
 
 `npm run test:egress-rca` replays labeled scenarios through the same normalization and cause-matching functions. The labels stay in the test harness. Product Validation also exercises the production dashboard, private ingest and read services, and disposable PostgreSQL in Chromium. The browser verifies that ordinary OTLP cannot confer origin and that the dashboard shows original source references, the evidence boundary and control result.
 
+For a held-out sample, run `npm run evaluate:egress-rca -- EVIDENCE_JSON RESPONDER_LABELS_JSON`. Evidence is an array of objects with a unique `id`, the raw provider `entries`, OTLP `traces`, and the `attempts` and optional `snapshot` described above. Include eligible incidents with missing probe data by providing an `id` and omitting `attempts`. The separate labels file contains the matching `id` and a responder-confirmed `mechanism` of `autopilot_no_snat` or `other`. The scorer computes all findings before loading labels and reports aggregate counts only.
+
 Measure precision and coverage independently on responder-labeled, held-out cases before publishing an accuracy claim. Track supported cases, partial findings and abstentions. Keep the evaluated population, mechanism, evidence available at decision time, sample size, and initiating-change accuracy in the release record. A passing synthetic suite establishes regression coverage. An approved lab trial and a separate shadow evaluation are required to establish live performance. Keep Vertex AI disabled for these checks.
 
 ## Cloud cost policy

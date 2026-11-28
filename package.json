@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "test:mvp-browser": "node --test scripts/test-mvp-browser.mjs",
-    "test:egress-rca": "tsx --test scripts/test-gke-egress-replay.mjs"
+    "test:egress-rca": "tsx --test scripts/test-gke-egress-replay.mjs",
+    "evaluate:egress-rca": "tsx scripts/evaluate-gke-egress.mjs"
   },
   "dependencies": {
     "next": "latest",
