@@ -330,6 +330,11 @@ test("disposable browser completes a linked incident and retains its resolution 
       await panel.getByText("The firewall accepted the node’s IP address, and the same application request succeeded.").waitFor();
       await panel.getByText(/The change that led to the failure is still unknown/).waitFor();
       assert.equal(await panel.locator("details").getAttribute("open"), null);
+      const diagram = panel.getByRole("figure", { name: "Traffic diagram" });
+      await diagram.getByRole("heading", { name: "Traffic diagram" }).waitFor();
+      await panel.getByRole("link", { name: "View traffic diagram" }).click();
+      assert.equal(new URL(page.url()).hash, "#traffic-diagram");
+      assert.equal(await panel.locator("details").getAttribute("open"), null);
       assert.equal(await page.getByRole("heading", { name: "Causal model" }).isVisible(), false);
       await page.setViewportSize({ width: 390, height: 844 });
       assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
@@ -340,14 +345,12 @@ test("disposable browser completes a linked incident and retains its resolution 
       await panel.getByText(/firewall with Pod source 10\.52\.4\.17, outside 10\.10\.0\.0\/24/).waitFor();
       await panel.getByText(/while preserving the approved firewall source range/).waitFor();
       await panel.getByRole("heading", { name: "Evidence chain" }).waitFor();
-      const comparison = panel.locator("figure");
-      await comparison.getByRole("heading", { name: "Observed traffic paths" }).waitFor();
-      const failedPath = comparison.locator(".rca-path-denied");
-      const controlPath = comparison.locator(".rca-path-allowed");
+      const failedPath = diagram.locator(".rca-path-denied");
+      const controlPath = diagram.locator(".rca-path-allowed");
       await failedPath.getByText("10.52.4.17:41501", { exact: true }).waitFor();
-      await failedPath.getByRole("link", { name: "HTTP 500" }).waitFor();
+      await failedPath.getByText("HTTP 500", { exact: true }).waitFor();
       await controlPath.getByText("10.10.0.14:41502", { exact: true }).waitFor();
-      await controlPath.getByRole("link", { name: "HTTP 200" }).waitFor();
+      await controlPath.getByText("HTTP 200", { exact: true }).waitFor();
       assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
       await page.setViewportSize({ width: 1280, height: 720 });
       const { rows: policy } = await db.query(`
@@ -389,7 +392,7 @@ test("disposable browser completes a linked incident and retains its resolution 
       await panel.getByRole("link", { name: "GKE configuration record", exact: true }).click();
       const targeted = panel.locator(".rca-source-list li:target");
       await targeted.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
-      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. The technical RCA compared the observed flows at phone width and linked its evidence chain to the original records.");
+      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. The visible traffic diagram worked while the technical RCA was closed, and the evidence chain linked to original records.");
     } finally {
       await browser.close();
     }

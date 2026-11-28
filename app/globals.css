@@ -68,15 +68,19 @@
   overflow-wrap: anywhere;
 }
 .rca-report h4,
-.rca-report h5,
-.rca-report p {
+.rca-report p,
+.rca-flow h4,
+.rca-flow h5,
+.rca-flow p {
   margin: 0;
 }
-.rca-report h4 {
+.rca-report h4,
+.rca-flow h4 {
   font-size: 18px;
   line-height: 1.35;
 }
-.rca-report p {
+.rca-report p,
+.rca-flow p {
   line-height: 1.55;
 }
 .rca-report-heading,
@@ -109,8 +113,15 @@
   margin: 4px 0 0;
   font-weight: 650;
 }
+.rca-summary .panel-title {
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+}
 .rca-flow {
-  margin: 0;
+  margin: 24px 0 0;
+  scroll-margin-top: 16px;
+  overflow-wrap: anywhere;
 }
 .rca-flow figcaption p {
   margin-top: 6px;

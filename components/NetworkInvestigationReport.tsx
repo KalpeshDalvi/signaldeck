@@ -19,19 +19,32 @@ function TrafficPath({ attempt, failed }: { attempt: NetworkAttempt; failed: boo
         <li>
           <strong>{failed ? "Pod source" : "Node source"}</strong>
           <code>{attempt.sourceIp}:{attempt.sourcePort}</code>
-          <EvidenceLink id={attempt.probeEvidenceId}>{failed ? "Failed probe" : "Control probe"}</EvidenceLink>
         </li>
         <li>
           <strong>Destination firewall</strong>
           {attempt.firewallRule && <code>{attempt.firewallRule}</code>}
-          <EvidenceLink id={attempt.firewallEvidenceId}>{failed ? "Deny record" : "Allow record"}</EvidenceLink>
         </li>
         <li>
           <strong>{failed ? "TCP timed out" : "TCP connected"}</strong>
-          {attempt.application && <EvidenceLink id={attempt.application.evidenceId}>HTTP {attempt.application.status}</EvidenceLink>}
+          {attempt.application && <span>HTTP {attempt.application.status}</span>}
         </li>
       </ol>
     </section>
+  );
+}
+
+export function NetworkTrafficDiagram({ comparison }: { comparison: NetworkComparison }) {
+  return (
+    <figure className="rca-flow" id="traffic-diagram" aria-labelledby="rca-flow-title" tabIndex={-1}>
+      <figcaption>
+        <h4 id="rca-flow-title">Traffic diagram</h4>
+        <p>Both attempts used the same Pod and destination. The allow rule matched source range <code>{comparison.allowedSourceRange}</code>.</p>
+      </figcaption>
+      <div className="rca-flow-lanes">
+        <TrafficPath attempt={comparison.failed} failed />
+        <TrafficPath attempt={comparison.control} failed={false} />
+      </div>
+    </figure>
   );
 }
 
@@ -44,7 +57,13 @@ function EvidenceChain({ comparison }: { comparison: NetworkComparison }) {
         <li>
           <strong>The application’s dependency call failed</strong>
           <p>The dependency span and probe share a trace, span, and destination.</p>
-          <EvidenceLink id={comparison.failedSpanId}>Failed dependency span</EvidenceLink>
+          <div className="rca-evidence-links">
+            <EvidenceLink id={comparison.failedSpanId}>Failed dependency span</EvidenceLink>
+            <EvidenceLink id={comparison.failed.probeEvidenceId}>Failed probe</EvidenceLink>
+            {comparison.failed.application && (
+              <EvidenceLink id={comparison.failed.application.evidenceId}>Application HTTP {comparison.failed.application.status}</EvidenceLink>
+            )}
+          </div>
         </li>
         <li>
           <strong>The firewall denied the Pod source</strong>
@@ -68,6 +87,9 @@ function EvidenceChain({ comparison }: { comparison: NetworkComparison }) {
           <div className="rca-evidence-links">
             <EvidenceLink id={comparison.control.probeEvidenceId}>Successful probe</EvidenceLink>
             <EvidenceLink id={comparison.control.firewallEvidenceId}>Firewall allow</EvidenceLink>
+            {comparison.control.application && (
+              <EvidenceLink id={comparison.control.application.evidenceId}>Application HTTP {comparison.control.application.status}</EvidenceLink>
+            )}
           </div>
         </li>
       </ol>
@@ -89,6 +111,7 @@ export function NetworkInvestigationReport({ finding, comparison, environment }:
           <span className="pill info">{comparison.policy ? "Mechanism corroborated" : "Firewall mismatch confirmed"}</span>
         </div>
         <p>{finding.mechanism}</p>
+        <a className="rca-evidence-link" href="#traffic-diagram">Go to traffic diagram</a>
         <dl className="rca-report-scope">
           <div><dt>Environment</dt><dd>{environment}</dd></div>
           {comparison.operation && <div><dt>Operation</dt><dd><code>{comparison.operation}</code></dd></div>}
@@ -96,16 +119,7 @@ export function NetworkInvestigationReport({ finding, comparison, environment }:
           <div><dt>Initiating change</dt><dd>{finding.initiatingChange ?? "Unverified"}</dd></div>
         </dl>
       </section>
-      <figure className="rca-flow" aria-labelledby="rca-flow-title">
-        <figcaption id="rca-flow-title">
-          <h4>Observed traffic paths</h4>
-          <p>Both attempts used the same Pod and destination. The allow rule matched source range <code>{comparison.allowedSourceRange}</code>.</p>
-        </figcaption>
-        <div className="rca-flow-lanes">
-          <TrafficPath attempt={comparison.failed} failed />
-          <TrafficPath attempt={comparison.control} failed={false} />
-        </div>
-      </figure>
+
       <EvidenceChain comparison={comparison} />
       <section aria-labelledby="rca-recovery-title">
         <h4 id="rca-recovery-title">Recovery and follow-up</h4>

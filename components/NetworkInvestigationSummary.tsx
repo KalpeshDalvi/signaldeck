@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { RootCauseInvestigation } from "@/lib/root-cause-investigation";
-import { NetworkInvestigationReport } from "./NetworkInvestigationReport";
+import { NetworkInvestigationReport, NetworkTrafficDiagram } from "./NetworkInvestigationReport";
 
 export function NetworkInvestigationSummary({ finding, service, dependency, environment }: {
   finding: RootCauseInvestigation;
@@ -9,10 +9,12 @@ export function NetworkInvestigationSummary({ finding, service, dependency, envi
   environment: string;
 }) {
   const policySupported = finding.conclusion === "policy_corroborated";
+  const comparison = finding.networkComparison;
   return (
     <article className="panel rca-summary" aria-labelledby="network-investigation-title">
       <div className="panel-title">
         <h2 id="network-investigation-title">Root-cause investigation</h2>
+        {comparison && <a className="rca-evidence-link" href="#traffic-diagram">View traffic diagram</a>}
       </div>
       <h3>{service} could not reach {dependency ?? "a dependency"}</h3>
       <p className="rca-summary-lead">The firewall blocked the request because it came from the Pod’s IP address.</p>
@@ -37,11 +39,14 @@ export function NetworkInvestigationSummary({ finding, service, dependency, envi
         </div>
       </dl>
       <p className="rca-summary-change"><strong>What started it</strong> The change that led to the failure is still unknown.</p>
-      {finding.networkComparison && (
-        <details className="rca-disclosure">
-          <summary>Open technical RCA</summary>
-          <NetworkInvestigationReport finding={finding} comparison={finding.networkComparison} environment={environment} />
-        </details>
+      {comparison && (
+        <>
+          <NetworkTrafficDiagram comparison={comparison} />
+          <details className="rca-disclosure">
+            <summary>Open technical RCA</summary>
+            <NetworkInvestigationReport finding={finding} comparison={comparison} environment={environment} />
+          </details>
+        </>
       )}
     </article>
   );
