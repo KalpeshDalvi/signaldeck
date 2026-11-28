@@ -1,0 +1,25 @@
+.cloud-run-monitor-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.cloud-run-monitor-table {
+  overflow-x: auto;
+}
+.cloud-run-monitor-table table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: start;
+}
+.cloud-run-monitor-table th,
+.cloud-run-monitor-table td {
+  padding: 12px;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.cloud-run-monitor-table th {
+  color: var(--muted);
+  font-size: 13px;
+}
+.cloud-run-monitor-table tr:last-child td {
+  border-bottom: 0;
+}

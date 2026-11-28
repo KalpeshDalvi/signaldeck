@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
 import { formatDuration, formatRate, summarizeServices } from "@/lib/analytics";
+import { cloudRunMonitorTarget } from "@/lib/cloud-run-monitor";
 import { readTelemetry } from "@/lib/telemetry";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ function latestKubernetesServices(records: Record[]) {
 }
 
 export default async function Services() {
+  const monitor = cloudRunMonitorTarget();
   const [traceRecords, kubeRecords] = await Promise.all([
     readTelemetry(500, "trace"),
     readTelemetry(500, "k8s_event"),
@@ -29,6 +31,7 @@ export default async function Services() {
 
   return <>
     <PageHeader eyebrow="APM + KUBERNETES" title="Services" description="Golden signals from real traces, enriched with live Kubernetes Service discovery.">
+      {monitor && <Link className="button" href="/services/cloud-run-monitor">Cloud Run requests</Link>}
       <span className="pill healthy">{services.length} discovered{clusterNames.length ? ` · ${clusterNames.join(", ")}` : ""}</span>
     </PageHeader>
     <article className="panel premium-panel">

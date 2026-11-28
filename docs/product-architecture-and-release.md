@@ -92,6 +92,14 @@ The saved investigation page downloads a Markdown draft with the original eviden
 
 Do not confuse `min-instances=0` with fully stopped infrastructure. Cloud SQL compute and GKE management/node/pod billing can continue. For a safe low-impact pause, `scripts/pause-signaldeck-lab-safe.ps1` stops only the lab traffic generator with `-Apply`. For a fuller pause, `lab-stop.ps1 -Apply` records all SignalDeck-only deployment replica counts then scales those deployments to zero, without resizing or deleting GKE nodes; `lab-start.ps1 -Apply` restores from the saved local state. Stopping `signaldeck-db` requires the additional explicit `-StopCloudSql` flag after confirming that no Spacical service depends on it. Consult Cloud Billing and verify Spacical service dependencies before stopping a database or cluster. No automated shutdown was applied by this branch.
 
+## Cloud Run request monitoring pilot
+
+An explicitly configured SignalDeck workspace can show a bounded page of native Cloud Run request logs under **Services → Cloud Run requests**. The pilot reads one project, region, and service on page load or refresh. It displays response status, latency, revision, and Central timestamps. The Cloud Logging field mask limits the response to the fields needed for these rows. SignalDeck validates the scope again before rendering the data.
+
+Set `SIGNALDECK_CLOUD_RUN_MONITOR_PROJECT`, `SIGNALDECK_CLOUD_RUN_MONITOR_REGION`, and `SIGNALDECK_CLOUD_RUN_MONITOR_SERVICE` to the approved target. Set `SIGNALDECK_CLOUD_RUN_MONITOR_WORKSPACE` to the dedicated `SIGNALDECK_WORKSPACE_ID`. The default lab workspace cannot enable the monitor. A hosted pilot should use its existing authenticated access boundary and an approved service-scoped log view via `SIGNALDECK_CLOUD_RUN_MONITOR_LOG_VIEW`. The server uses Application Default Credentials with a read-only Cloud Logging scope. [Cloud Logging entries.list](https://docs.cloud.google.com/logging/docs/reference/v2/rest/v2/entries/list)
+
+The request page reads up to 100 records from the past 24 hours. Its counts and latency describe the returned sample. Application dependency investigations still require OpenTelemetry spans for the app and its downstream calls.
+
 ## Release state
 
 The IAP-protected internal pilot is live. The latest revisions, lab results, and rollback points are recorded in the [handoff](CODEX_HANDOFF.md).
