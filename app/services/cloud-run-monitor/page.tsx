@@ -22,7 +22,7 @@ export default async function CloudRunMonitorPage() {
     </PageHeader>
     {result.status === "available" ? <>
       <div className="metrics cloud-run-monitor-stats">
-        <article><span>Requests sampled</span><strong>{requests.length}</strong></article>
+        <article><span>Requests shown</span><strong>{requests.length}</strong></article>
         <article><span>Server errors in sample</span><strong>{serverErrors}</strong></article>
         <article><span>P95 response time in sample</span><strong>{durations.length ? formatDuration(percentile(durations, 95)) : "—"}</strong></article>
       </div>
