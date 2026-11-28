@@ -1,7 +1,8 @@
 import type { TelemetryRecord } from "./telemetry";
+import { investigateGkeEgress } from "./gke-egress-investigation";
 
 export type RootCauseInvestigation = {
-  source: "Kubernetes" | "Application logs";
+  source: "Kubernetes" | "Application logs" | "Network observations";
   cause: string;
   mechanism: string;
   recovery: string;
@@ -57,16 +58,24 @@ const patterns = [
    validation:"Verify successful authenticated TLS connections with certificate validation enabled."}
 ];
 
-export function investigateRootCause(records: TelemetryRecord[], serviceNames: string[]): RootCauseInvestigation | null {
+export function investigateRootCause(
+  records: TelemetryRecord[],
+  serviceNames: string[],
+  environment?: string,
+): RootCauseInvestigation | null {
   // A deployment snapshot during the failed request is stronger causal evidence
   // than a generic connection-refused error. Do not mistake current healthy
   // replicas after recovery for state at the time of the incident.
   const scope = new Set(serviceNames.filter(Boolean).map(s => s.toLowerCase()));
   const failedTraces = records.filter(r =>
     r.signal_type === "trace" &&
+    (!environment || r.environment === environment) &&
     scope.has(r.service_name.toLowerCase()) &&
     ((r.status_code ?? 0) >= 500 || r.severity?.toUpperCase() === "ERROR")
   );
+  const egress = investigateGkeEgress(records, failedTraces.filter(trace => trace.service_name === serviceNames[0]));
+  if (egress) return egress;
+
   // Require a matching failed request close to the unhealthy Kubernetes state;
   // the oldest failure in a window may belong to a different incident.
   const near = (first: TelemetryRecord, second: TelemetryRecord) =>

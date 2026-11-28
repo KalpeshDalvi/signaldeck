@@ -9,6 +9,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { chromium } from "playwright";
+import { gkeEgressFixture } from "./fixtures/gke-egress.mjs";
 
 const root = new URL("../", import.meta.url);
 const standalone = new URL(".next/standalone/", root);
@@ -271,6 +272,74 @@ test("disposable browser completes a linked incident and retains its resolution 
       await notes.getByText(new RegExp(successful.traceId)).waitFor();
       await linked.getByRole("link", { name: "Saved investigation " + archive.id }).click();
       await page.getByText(new RegExp(failedServer.source_event_id)).first().waitFor();
+
+      // A simulated firewall drops the Pod source while the same Pod succeeds with the node source.
+      const egress = gkeEgressFixture();
+      assert.equal(egress.simulated.failureAccepted, false);
+      assert.equal(egress.simulated.controlAccepted, true);
+      await postTrace({ body: egress.traces, count: 4 });
+      const correlation = app.origin + "/correlation?minutes=15";
+      const panel = page.locator("article.panel").filter({
+        has: page.getByRole("heading", { name: /Root-cause investigation/ }),
+      });
+      await page.goto(correlation);
+      await panel.getByText("Cause unverified", { exact: true }).waitFor();
+
+      const [snapshot, deniedProbe, deny, acceptedProbe, allow] = egress.logs.resourceLogs[0].scopeLogs[0].logRecords;
+      async function sendObservations(observations) {
+        const resource = egress.logs.resourceLogs[0].resource;
+        const response = await fetch(ingest.origin + "/v1/logs", {
+          method: "POST", headers: { Authorization: "Bearer " + ingestKey, "Content-Type": "application/json" },
+          body: JSON.stringify({ resourceLogs: [{ resource, scopeLogs: [{ logRecords: observations }] }] }),
+        });
+        assert.equal(response.status, 202);
+        assert.equal((await response.json()).accepted, observations.length);
+      }
+      const unrelatedDeny = structuredClone(deny);
+      unrelatedDeny.attributes.find(item => item.key === "source.port").value.intValue = "42600";
+      await sendObservations([deniedProbe, unrelatedDeny, acceptedProbe, allow]);
+      await page.reload();
+      await panel.getByText("Cause unverified", { exact: true }).waitFor();
+
+      const otherNodeSnapshot = structuredClone(snapshot);
+      otherNodeSnapshot.attributes.find(item => item.key === "k8s.node.name").value.stringValue = "unrelated-node";
+      await sendObservations([deny, otherNodeSnapshot]);
+      await page.reload();
+      await panel.getByRole("heading", { name: "Pod egress source outside the firewall allowlist" }).waitFor();
+      await panel.getByText("The source mismatch is observed. The configuration or change that preserved the Pod source remains unverified.").waitFor();
+      assert.equal(await panel.getByText("GKE Pod traffic lacked IP masquerading", { exact: true }).count(), 0);
+
+      await sendObservations([snapshot]);
+      await page.reload();
+      await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
+      await panel.getByText(/firewall with Pod source 10\.52\.4\.17, outside 10\.10\.0\.0\/24/).waitFor();
+      await panel.getByText(/while preserving the approved firewall source range/).waitFor();
+      const { rows: policy } = await db.query(`
+        SELECT id FROM public.telemetry_events WHERE workspace_id='default'
+          AND attributes->>'event.name'='signaldeck.gke.snat_snapshot'
+          AND attributes->>'k8s.node.name'='fixture-node'
+      `);
+      assert.equal(policy.length, 1);
+      const displayed = await panel.locator("small").allTextContents();
+      assert.equal(displayed.filter(value => value.includes("Source ID:")).length, 6);
+      assert.ok(displayed.includes("Source ID: " + policy[0].id));
+      // In Autopilot the cause can be a NoSNAT destination policy even with the managed agent present.
+      await db.query("DELETE FROM public.telemetry_events WHERE workspace_id='default'");
+      const autopilot = gkeEgressFixture("AUTOPILOT");
+      await postTrace({ body: autopilot.traces, count: 4 });
+      const autopilotLogs = autopilot.logs.resourceLogs[0].scopeLogs[0].logRecords;
+      const unrelatedPolicy = structuredClone(autopilotLogs[0]);
+      unrelatedPolicy.attributes.find(item => item.key === "gcp.gke.egress_nat.destination_cidr").value.stringValue = "203.0.113.0/24";
+      await sendObservations([...autopilotLogs.slice(1), unrelatedPolicy]);
+      await page.reload();
+      await panel.getByRole("heading", { name: "Pod egress source outside the firewall allowlist" }).waitFor();
+      await db.query(`DELETE FROM public.telemetry_events WHERE workspace_id='default'
+        AND attributes->>'event.name'='signaldeck.gke.snat_snapshot'`);
+      await sendObservations([autopilotLogs[0]]);
+      await page.reload();
+      await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
+      await panel.getByText(/GKE Autopilot NoSNAT policy preserved the Pod source for this destination/).first().waitFor();
+      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. It rejected an unrelated flow, node, and SNAT destination.");
     } finally {
       await browser.close();
     }

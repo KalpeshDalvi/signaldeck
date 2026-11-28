@@ -88,6 +88,18 @@ An acknowledgement is shared by responders in the pilot workspace. Apply `006_in
 
 The saved investigation page downloads a Markdown draft with the original evidence IDs, Central Time timestamps, and the archived confidence and follow-up fields. Exports are fetched through the workspace-scoped read API. They omit raw evidence payloads and label the document as a draft. This pilot channel is in-app. Any external delivery worker needs a separately configured receiver and delivery state.
 
+## GKE egress correlation
+
+The Correlation page can use normalized OTLP observations to distinguish a firewall source mismatch from a verified configuration mechanism. The browser fixture exercises the application through ingest, PostgreSQL, the scoped read API, and the dashboard using a simulated firewall. It sends observed fields without a diagnosis label.
+
+- `signaldeck.network.egress_probe` records a TCP address and port tuple, cluster and node identifiers, Pod UID and IP, node IP, result, and the application trace ID.
+- `signaldeck.network.firewall_decision` records the same TCP tuple, cluster and node, the allow or deny verdict, and the applicable permitted source CIDR.
+- `signaldeck.gke.snat_snapshot` records the observed GKE configuration in the same cluster and node scope. Standard evidence uses the actual default SNAT setting and the presence of an IP masquerade agent. Autopilot evidence uses a matching destination from an effective `NoSNAT` policy. [GKE IP masquerading behavior](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/ip-masquerade-agent)
+
+The failed request must have a matched deny using the Pod IP, and a control from the same Pod and endpoint must have a matched allow using the node IP. The dashboard cites original telemetry IDs. Without matching GKE configuration evidence the result stops at the source mismatch. The initiating change or actor requires separate evidence.
+
+This path consumes normalized observations. Live collection and source provenance for packet, firewall, and GKE configuration observations must be verified before relying on this scenario in a live cluster. The simulation does not change network policy and does not require Vertex AI.
+
 ## Cloud cost policy
 
 Do not confuse `min-instances=0` with fully stopped infrastructure. Cloud SQL compute and GKE management/node/pod billing can continue. For a safe low-impact pause, `scripts/pause-signaldeck-lab-safe.ps1` stops only the lab traffic generator with `-Apply`. For a fuller pause, `lab-stop.ps1 -Apply` records all SignalDeck-only deployment replica counts then scales those deployments to zero, without resizing or deleting GKE nodes; `lab-start.ps1 -Apply` restores from the saved local state. Stopping `signaldeck-db` requires the additional explicit `-StopCloudSql` flag after confirming that no Spacical service depends on it. Consult Cloud Billing and verify Spacical service dependencies before stopping a database or cluster. No automated shutdown was applied by this branch.
