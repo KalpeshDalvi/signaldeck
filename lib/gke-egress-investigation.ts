@@ -170,9 +170,7 @@ export function investigateGkeEgress(
         source: "Network observations",
         conclusion: configurationFinding ? "policy_corroborated" : "firewall_mismatch",
         initiatingChange: "Unverified",
-        controlResult: applicationRecovered
-          ? "Node-source control passed TCP and the same application operation returned HTTP 2xx."
-          : "Node-source control passed TCP. Application recovery remains unverified.",
+        applicationControlPassed: applicationRecovered,
         cause: configurationFinding ? "GKE Pod traffic lacked IP masquerading" : "Pod egress source outside the firewall allowlist",
         mechanism: `The failed flow reached the firewall with Pod source ${pod}, outside ${cidr}. The same endpoint accepted the node-source control from ${node}.` +
           (configurationFinding ? " " + configurationFinding : ""),

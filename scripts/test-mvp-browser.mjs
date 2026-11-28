@@ -319,18 +319,28 @@ test("disposable browser completes a linked incident and retains its resolution 
       otherNodeSnapshot.attributes.find(item => item.key === "k8s.node.name").value.stringValue = "unrelated-node";
       await sendObservations([deny, otherNodeSnapshot]);
       await page.reload();
-      await panel.getByRole("heading", { name: "Pod egress source outside the firewall allowlist" }).waitFor();
-      await panel.getByText("The source mismatch is observed. The configuration or change that preserved the Pod source remains unverified.").waitFor();
+      await panel.getByRole("heading", { name: "checkout could not reach payments" }).waitFor();
+      await panel.getByText("We confirmed the firewall block. The GKE setting behind it is still unknown.").waitFor();
       assert.equal(await panel.getByText("GKE Pod traffic lacked IP masquerading", { exact: true }).count(), 0);
 
       await sendObservations([snapshot]);
       await page.reload();
+      await panel.getByRole("heading", { name: "checkout could not reach payments" }).waitFor();
+      await panel.getByText("The GKE network settings kept the Pod’s own IP address on traffic to this destination.").waitFor();
+      await panel.getByText("The firewall accepted the node’s IP address, and the same application request succeeded.").waitFor();
+      await panel.getByText(/The change that led to the failure is still unknown/).waitFor();
+      assert.equal(await panel.locator("details").getAttribute("open"), null);
+      assert.equal(await page.getByRole("heading", { name: "Causal model" }).isVisible(), false);
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+      const evidenceDisclosure = panel.getByText("Show evidence and technical details", { exact: true });
+      await evidenceDisclosure.focus();
+      await page.keyboard.press("Enter");
       await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
       await panel.getByText(/firewall with Pod source 10\.52\.4\.17, outside 10\.10\.0\.0\/24/).waitFor();
       await panel.getByText(/while preserving the approved firewall source range/).waitFor();
-      await panel.getByText("Mechanism corroborated", { exact: true }).waitFor();
-      await panel.getByText("Unverified", { exact: true }).waitFor();
-      await panel.getByText(/the same application operation returned HTTP 2xx/).waitFor();
+      assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+      await page.setViewportSize({ width: 1280, height: 720 });
       const { rows: policy } = await db.query(`
         SELECT id FROM public.telemetry_events WHERE workspace_id='default'
           AND attributes->>'event.name'='signaldeck.gke.snat_snapshot'
@@ -351,17 +361,19 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.equal(partial.status, "firewall_pair_only");
       await sendObservations(partial.payload.resourceLogs[0].scopeLogs[0].logRecords);
       await page.reload();
-      await panel.getByRole("heading", { name: "Pod egress source outside the firewall allowlist" }).waitFor();
+      await panel.getByText("We confirmed the firewall block. The GKE setting behind it is still unknown.").waitFor();
       const complete = buildEgressEvidence(autopilot.attempts, autopilot.entries, autopilot.snapshot);
       assert.equal(complete.status, "policy_observed");
       const normalized = complete.payload.resourceLogs[0].scopeLogs[0].logRecords;
       await sendObservations([normalized.at(-1)]);
       await page.reload();
+      await panel.getByRole("heading", { name: "checkout could not reach payments" }).waitFor();
+      await panel.getByText("Show evidence and technical details", { exact: true }).click();
       await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
       await panel.getByText(/GKE Autopilot NoSNAT policy preserved the Pod source for this destination/).first().waitFor();
       await panel.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
       await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
-      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. It rejected an unrelated flow, node, and SNAT destination.");
+      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. The plain-language summary opened technical evidence by keyboard at phone width and rejected unrelated network evidence.");
     } finally {
       await browser.close();
     }

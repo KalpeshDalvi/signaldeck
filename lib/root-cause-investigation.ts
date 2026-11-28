@@ -5,7 +5,7 @@ export type RootCauseInvestigation = {
   source: "Kubernetes" | "Application logs" | "Network observations";
   conclusion?: "firewall_mismatch" | "policy_corroborated";
   initiatingChange?: "Unverified";
-  controlResult?: string;
+  applicationControlPassed?: boolean;
   cause: string;
   mechanism: string;
   recovery: string;
