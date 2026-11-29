@@ -1,17 +1,13 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
+import { TimeVolume } from "@/components/TelemetryVisuals";
 import { formatDuration, formatRate, summarizeOverview } from "@/lib/analytics";
 import { readTelemetry, type TelemetryRecord } from "@/lib/telemetry";
-import { formatCentralTime, SIGNALDECK_TIME_ZONE } from "@/lib/time";
+import { formatCentralTime } from "@/lib/time";
 import "./overview.css";
 
 export const dynamic = "force-dynamic";
 
-const BUCKET_MS = 5 * 60_000;
-const BUCKETS = 12;
-const chartClock = new Intl.DateTimeFormat("en-US", {
-  timeZone: SIGNALDECK_TIME_ZONE, hour: "numeric", minute: "2-digit",
-});
 const signalTypes = [
   ["trace", "Trace spans"],
   ["log", "Application logs"],
@@ -24,76 +20,9 @@ function isError(record: TelemetryRecord) {
   return (record.status_code ?? 0) >= 500 || record.severity?.toUpperCase() === "ERROR";
 }
 
-function TraceActivity({ records, now }: { records: TelemetryRecord[]; now: number }) {
-  const start = now - BUCKETS * BUCKET_MS;
-  const buckets = Array.from({ length: BUCKETS }, () => ({ errors: 0, other: 0 }));
-  for (const trace of records) {
-    const time = Date.parse(trace.observed_at);
-    if (time < start || time > now || !Number.isFinite(time)) continue;
-    const bucket = buckets[Math.min(BUCKETS - 1, Math.floor((time - start) / BUCKET_MS))];
-    if (isError(trace)) bucket.errors++;
-    else bucket.other++;
-  }
-
-  const total = buckets.reduce((count, bucket) => count + bucket.errors + bucket.other, 0);
-  const errors = buckets.reduce((count, bucket) => count + bucket.errors, 0);
-  const maximum = Math.max(2, ...buckets.map(bucket => bucket.errors + bucket.other));
-  const ceiling = Math.ceil(maximum / 2) * 2;
-
-  return (
-    <article className="panel overview-activity" aria-labelledby="trace-activity-title">
-      <div className="panel-title">
-        <div>
-          <h2 id="trace-activity-title">Trace activity</h2>
-          <p>Past hour · 5-minute buckets · Central time</p>
-        </div>
-        <Link className="overview-panel-link" href="/traces">View traces <span aria-hidden="true">↗</span></Link>
-      </div>
-      {total > 0 ? (
-        <div className="activity-data">
-          <div className="activity-totals">
-            <div><strong>{total}</strong><span>spans in sample</span></div>
-            <div><strong className={errors ? "bad-text" : undefined}>{errors}</strong><span>failed spans</span></div>
-          </div>
-          <div className="activity-chart" aria-label="Traces in five-minute intervals">
-            <div className="activity-axis" aria-hidden="true"><span>{ceiling}</span><span>{ceiling / 2}</span><span>0</span></div>
-            <div className="activity-plot">
-              <div className="activity-bars">
-                {buckets.map((bucket, index) => {
-                  const period = chartClock.format(start + index * BUCKET_MS);
-                  const count = bucket.errors + bucket.other;
-                  if (!count) return <div className="activity-column" key={index} aria-label={`${period}, zero spans`} />;
-                  return (
-                    <div className="activity-column activity-column--recorded" key={index} tabIndex={0} role="img"
-                      aria-label={`${period}, ${count} spans, ${bucket.errors} failed`}>
-                      <div className="activity-stack" style={{ height: `${count / ceiling * 100}%` }} aria-hidden="true">
-                        <i className="activity-errors" style={{ flexGrow: bucket.errors }} />
-                        <i className="activity-other" style={{ flexGrow: bucket.other }} />
-                      </div>
-                      <span className="activity-tooltip" aria-hidden="true">{period} · {count} spans · {bucket.errors} failed</span>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="activity-time" aria-hidden="true">
-                {[0, 3, 6, 9, 12].map(index => <span key={index}>{chartClock.format(start + index * BUCKET_MS)}</span>)}
-              </div>
-            </div>
-          </div>
-          <div className="activity-legend">
-            <span><i className="activity-other" />Other spans</span>
-            <span><i className="activity-errors" />Failed spans</span>
-          </div>
-        </div>
-      ) : <p className="overview-no-data">No trace spans were returned for the past hour.</p>}
-    </article>
-  );
-}
-
 export default async function Home() {
   const records = await readTelemetry(500);
   const summary = summarizeOverview(records);
-  const now = Date.now();
   const traces = records.filter(record => record.signal_type === "trace");
   const recentSignals = records
     .filter(record => isError(record) || record.signal_type === "k8s_event")
@@ -131,7 +60,9 @@ export default async function Home() {
     )}
 
     <div className="overview-grid">
-      <TraceActivity records={traces} now={now} />
+      <TimeVolume id="trace-activity-title" title="Trace activity" unit="spans" failedLabel="Failed spans" neutralLabel="Other spans"
+        points={traces.map(trace => ({ at: trace.observed_at, failed: isError(trace) }))}
+        link={{ href: "/traces", label: "View traces" }} />
 
       <article className="panel" aria-labelledby="recent-signals-title">
         <div className="panel-title">

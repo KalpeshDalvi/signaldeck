@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
+import { CountMix } from "@/components/TelemetryVisuals";
 import { formatDuration, formatRate, summarizeServices } from "@/lib/analytics";
 import { cloudRunMonitorHref, cloudRunMonitorTargets, groupCloudRunTargets } from "@/lib/cloud-run-monitor";
 import { readTelemetry } from "@/lib/telemetry";
@@ -46,6 +47,13 @@ export default async function Services() {
         </div>
       </section>)}
     </article>}
+    {services.length > 0 && <div className="visual-spacing">
+      <CountMix title="Service health" description="Services with traces in this workspace" entries={[
+        { label: "Healthy", count: services.filter(service => service.status === "Healthy").length, tone: "healthy" },
+        { label: "Degraded", count: services.filter(service => service.status === "Degraded").length, tone: "warning" },
+        { label: "Critical", count: services.filter(service => service.status === "Critical").length, tone: "danger" },
+      ]} />
+    </div>}
     <article className="panel premium-panel">
       {services.length ? <div className="table">
         <div className="row service-catalog-row heading"><span>Service</span><span>Status</span><span>Kubernetes</span><span>Namespace</span><span>Requests</span><span>Error rate</span><span>P95</span></div>

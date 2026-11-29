@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
+import { CountMix } from "@/components/TelemetryVisuals";
 import { listArchivedInvestigations } from "@/lib/investigation-archive";
 import { formatCentralDateTime } from "@/lib/time";
 
@@ -10,9 +11,13 @@ export default async function InvestigationsPage() {
   return <>
     <PageHeader eyebrow="DURABLE EVIDENCE" title="Saved investigations"
       description="Archived incident evidence persists independently of raw telemetry retention." />
-    <article className="panel" style={{ marginBottom: 18 }}>
-      <p>Saved investigations contain only evidence captured after the archive is enabled. Historical failures cannot be reconstructed from records that were never retained. Findings are observations and working hypotheses until verified.</p>
-    </article>
+    {investigations.length > 0 && <div className="visual-spacing">
+      <CountMix title="Evidence status" description="Findings recorded in the saved investigations below" entries={[
+        { label: "Verified mechanism", count: investigations.filter(item => item.verified_mechanism).length, tone: "healthy" },
+        { label: "Working hypothesis", count: investigations.filter(item => !item.verified_mechanism && item.hypothesis).length, tone: "warning" },
+        { label: "Evidence captured", count: investigations.filter(item => !item.verified_mechanism && !item.hypothesis).length, tone: "info" },
+      ]} />
+    </div>}
     {result.status !== "ok" ?
       <article className="panel">
         <h2>Investigation archive unavailable</h2>

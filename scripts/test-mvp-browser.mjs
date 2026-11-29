@@ -200,6 +200,12 @@ test("disposable browser completes a linked incident and retains its resolution 
       const recordedBucket = page.getByRole("img", { name: /2 spans, 2 failed/ });
       await recordedBucket.focus();
       await recordedBucket.locator(".activity-tooltip").waitFor();
+      const motion = () => recordedBucket.locator(".activity-stack").evaluate(bar => getComputedStyle(bar).animationName);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      assert.equal(await motion(), "signaldeck-grow-height");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(await motion(), "none");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.setViewportSize({ width: 390, height: 844 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
       await navigation.getByRole("link", { name: "Incidents" }).click();
@@ -208,6 +214,8 @@ test("disposable browser completes a linked incident and retains its resolution 
       const detailPath = await active.getAttribute("href");
       assert.match(detailPath, /^\/incidents\/[a-f0-9-]{36}$/);
       await active.click();
+      await page.waitForURL(url => url.pathname === detailPath);
+      await page.getByRole("region", { name: "Linked investigations" }).waitFor();
       await page.waitForLoadState("networkidle");
       const lifecycle = page.locator(".lifecycle-card");
       await lifecycle.getByPlaceholder("Assign incident commander").fill("Fixture responder");

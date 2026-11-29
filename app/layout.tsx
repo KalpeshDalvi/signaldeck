@@ -3,6 +3,7 @@ import "./globals.css";
 import "./service-details.css";
 import "./pod-details.css";
 import "./interface.css";
+import "./visuals.css";
 import { AppShell } from "@/components/AppShell";
 import { cloudRunMonitorTargets } from "@/lib/cloud-run-monitor";
 

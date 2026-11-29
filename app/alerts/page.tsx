@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
+import { RankedBars } from "@/components/TelemetryVisuals";
 import { readTelemetry } from "@/lib/telemetry";
 import { formatCentralDateTime } from "@/lib/time";
 import { IncidentAlerts } from "./IncidentAlerts";
@@ -49,7 +50,13 @@ async function RecentErrors() {
     grouped.set(key,state);
   }
   const alerts = [...grouped.values()].filter((x) => x.errors > 0).sort((a,b) => b.errors-a.errors);
-  return <div className="list">
+  return <>
+    <RankedBars title="Most error signals" description="Top services in the returned 30-minute sample"
+      entries={alerts.slice(0, 5).map(alert => ({
+        label: `${alert.service} · ${alert.environment}`, count: alert.errors, tone: "danger",
+        href: `/services/${encodeURIComponent(alert.service)}?environment=${encodeURIComponent(alert.environment)}`,
+      }))} />
+    <div className="list">
       {alerts.length ? alerts.map((a) => <div className="alert-card" key={a.service+"|"+a.environment}>
         <span className="pill critical">Error</span>
         <div><strong>{a.service} · {a.errors} error signal{a.errors === 1 ? "" : "s"}</strong>
@@ -57,5 +64,6 @@ async function RecentErrors() {
         </div>
         <Link href={`/services/${encodeURIComponent(a.service)}?environment=${encodeURIComponent(a.environment)}`}>Investigate →</Link>
       </div>) : <div className="empty-state"><h2>No recent errors in the sampled telemetry</h2><p>No matching error signals were found in the current data window.</p></div>}
-    </div>;
+    </div>
+  </>;
 }

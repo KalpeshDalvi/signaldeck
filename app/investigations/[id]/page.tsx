@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
+import { CountMix, type VisualTone } from "@/components/TelemetryVisuals";
 import { getArchivedInvestigation } from "@/lib/investigation-archive";
 import { formatCentralDateTime } from "@/lib/time";
 import { Suspense } from "react";
@@ -35,6 +36,14 @@ export default async function SavedInvestigationPage({ params }: {
   }
   const { investigation: record, evidence } = result.data;
   const guidance = suggestIncidentRecovery(evidence, record.impacted_service);
+  const counts = new Map<string, number>();
+  for (const item of evidence) counts.set(item.source_type, (counts.get(item.source_type) ?? 0) + 1);
+  const types: Record<string, { label: string; tone: VisualTone }> = {
+    trace: { label: "Traces", tone: "healthy" },
+    log: { label: "Logs", tone: "info" },
+    k8s_event: { label: "Kubernetes events", tone: "warning" },
+    deployment: { label: "Deployments", tone: "violet" },
+  };
   return <>
     <PageHeader eyebrow="SAVED INVESTIGATION"
       title={`${record.impacted_service ?? "Unknown workload"} · ${record.environment}`}
@@ -44,6 +53,12 @@ export default async function SavedInvestigationPage({ params }: {
       <a href={`/investigations/${record.id}/postmortem`}>Download draft postmortem</a>
     </PageHeader>
     <p style={{ marginBottom: 16 }}><Link href="/investigations">All saved investigations</Link></p>
+    {counts.size > 0 && <div className="visual-spacing">
+      <CountMix title="Preserved evidence" description="Types of records retained for this investigation"
+        entries={Array.from(counts, ([source, count]) => ({
+          label: types[source]?.label ?? source, tone: types[source]?.tone ?? "neutral", count,
+        }))} />
+    </div>}
     <article className="panel" style={{ marginBottom: 16 }}>
       <div className="panel-title"><div><h2>Finding and confidence boundary</h2>
         <p>Captured findings are distinct from independently verified causation</p></div></div>
@@ -62,7 +77,7 @@ export default async function SavedInvestigationPage({ params }: {
       <div className="panel-title"><div><h2>Preserved evidence timeline</h2>
         <p>{evidence.length} saved source record{evidence.length === 1 ? "" : "s"} · retained independently of raw telemetry · US Central Time</p></div></div>
       {evidence.length === 0 ? <p>No evidence records have been stored for this investigation.</p> :
-        <div className="list">{evidence.map(item =>
+        <div className="list visual-evidence-list">{evidence.map(item =>
           <div className="list-item" key={item.id}><div style={{ width: "100%" }}>
             <strong>{item.source_type} · {item.summary}</strong>
             <p>Observed: {item.source_event_at ? <time dateTime={item.source_event_at}>{formatCentralDateTime(item.source_event_at)}</time> : "Unknown"}
