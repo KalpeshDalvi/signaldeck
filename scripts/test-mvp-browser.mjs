@@ -193,7 +193,17 @@ test("disposable browser completes a linked incident and retains its resolution 
     try {
       const page = await browser.newPage();
       page.setDefaultTimeout(10000);
-      await page.goto(app.origin + "/incidents");
+      await page.goto(app.origin + "/");
+      const navigation = page.getByRole("navigation", { name: "Main navigation" });
+      assert.equal(await navigation.getByRole("link", { name: "Overview" }).getAttribute("aria-current"), "page");
+      await page.getByRole("heading", { name: "Trace activity" }).waitFor();
+      const recordedBucket = page.getByRole("img", { name: /2 spans, 2 failed/ });
+      await recordedBucket.focus();
+      await recordedBucket.locator(".activity-tooltip").waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await navigation.getByRole("link", { name: "Incidents" }).click();
+      await page.setViewportSize({ width: 1280, height: 720 });
       const active = page.locator("a[href^='/incidents/']").filter({ hasText: /checkout ·/ });
       const detailPath = await active.getAttribute("href");
       assert.match(detailPath, /^\/incidents\/[a-f0-9-]{36}$/);

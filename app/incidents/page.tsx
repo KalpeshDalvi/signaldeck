@@ -71,9 +71,39 @@ export default async function IncidentsPage(){
  const telemetryTimeline=[...errorTraces.slice(0,6).map(r=>({time:r.observed_at,type:"Failed trace",title:r.message,detail:`${r.service_name} · HTTP ${r.status_code??"error"} · ${formatDuration(r.duration_ms??0)}`,tone:"critical"})),...errorLogs.slice(0,4).map(r=>({time:r.observed_at,type:"Error log",title:r.message,detail:`${r.service_name} · ${r.environment}`,tone:"warning"})),...k8sEvents.slice(0,6).map(r=>({time:r.observed_at,type:"Kubernetes",title:r.message,detail:`${r.service_name} · ${String(r.attributes["k8s.pod.name"]??r.attributes["k8s.deployment.name"]??r.environment)}`,tone:"info"}))];
  const notes=(incident?.notes??[]).map(n=>({time:n.created_at,type:"Commander note",title:n.message,detail:`Added by ${n.author}`,tone:"note"})),timeline=[...telemetryTimeline,...notes].sort((a,b)=>new Date(b.time).getTime()-new Date(a.time).getTime()).slice(0,20);
  return <><PageHeader eyebrow="INCIDENT COMMAND" title={candidates.length>1?`${candidates.length} concurrent incidents`:incident?incident.title:"No active incident"} description="Independent failure groups, hypotheses, and operational response records."><Link className="incident-archive-view-all" href="/incidents/history" prefetch={false}>Incident history</Link>{incident?<><span className="pill warning">{candidates.length} active</span><span className="pill critical">{incident.severity}</span></>:<span className="pill info">No open group in sample</span>}</PageHeader>
- {candidates.length>0&&<article className="panel" style={{marginBottom:"18px"}}><div className="panel-title"><div><h2>Active incident groups</h2><p>Each group is isolated by impacted service and its correlated request path</p></div></div><div className="cluster-facts" style={{gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))"}}>{candidates.map((c,i)=><div key={c.key}><span>{i===0?"PRIMARY RESPONSE":"CONCURRENT INCIDENT"}</span><strong style={{display:"block",marginTop:"7px"}}><Link href={`/incidents/${tracked[i].incident.id}`} prefetch={false}>{c.service.name} · {c.service.status}</Link></strong><small style={{display:"block",marginTop:"7px"}}>{c.service.environment} · {c.service.errorRate.toFixed(1)}% errors · P95 {(c.service.p95/1000).toFixed(2)} s</small><small style={{display:"block",marginTop:"7px"}}>{c.finding.requestPath.join(" → ")} · {Math.min(c.finding.score,95)}% confidence</small><small style={{display:"block",marginTop:"7px"}}>{c.finding.failureMode}</small></div>)}</div></article>}
- <section className="incident-hero"><div><span className="incident-kicker">{incident?`Incident ${incident.id.slice(0,8)} · ${incident.status}`:"No active incident in the current sample"}</span><h2>{incident&&primary?`${primary.name} requires coordinated response`:"No immediate response required"}</h2><p>{incident?incident.summary:"Continue ingesting traces, logs and Kubernetes state to detect future incidents."}</p>{incident&&<div className="incident-meta"><span>Started {formatCentralDateTime(incident.started_at)}</span><span>Owner: {incident.owner??"Unassigned"}</span><span>{incident.environment}</span></div>}</div><div className="incident-score"><small>Evidence</small><strong>{evidenceCount}</strong><span>{candidates.length} independent group{candidates.length===1?"":"s"}</span></div></section>
- {incident&&<IncidentControls key={incident.id} incident={incident}/>}<div className="incident-metrics"><article><span>Active incidents</span><strong>{candidates.length}</strong><small>{candidates.map(c=>c.service.name).join(", ")||"None"}</small></article><article><span>Failed traces</span><strong>{errorTraces.length}</strong><small>{errorRate.toFixed(1)}% global sample error rate</small></article><article><span>Slowest failure</span><strong>{slowestFailure?formatDuration(slowestFailure.duration_ms??0):"—"}</strong><small>{slowestFailure?.service_name??"No failed trace"}</small></article><article><span>Primary correlation</span><strong>{correlation?`${Math.min(correlation.score,95)}%`:"—"}</strong><small>{correlation?`${correlation.affectedService} → ${correlation.dependency??"unknown"}`:"No finding"}</small></article></div>
+ <section className={incident ? "incident-hero" : "incident-hero incident-hero--quiet"}>
+   <div>
+     <span className="incident-kicker">{incident ? `Incident ${incident.id.slice(0, 8)} · ${incident.status}` : "Current telemetry sample"}</span>
+     <h2>{incident && primary ? `${primary.name} requires coordinated response` : "No active response in this sample"}</h2>
+     <p>{incident ? incident.summary : "Qualifying failures will appear here as telemetry arrives."}</p>
+     {incident && <div className="incident-meta">
+       <span>Started {formatCentralDateTime(incident.started_at)}</span>
+       <span>Owner: {incident.owner ?? "Unassigned"}</span>
+       <span>{incident.environment}</span>
+     </div>}
+   </div>
+   <div className="incident-score">
+     <small>Evidence</small><strong>{evidenceCount}</strong>
+     <span>{candidates.length} independent group{candidates.length === 1 ? "" : "s"}</span>
+   </div>
+ </section>
+ {tracked.length > 0 && <section className="panel incident-groups" aria-labelledby="active-groups-title">
+   <div className="panel-title"><div>
+     <h2 id="active-groups-title">Active incident groups</h2>
+     <p>Choose a service to open its incident.</p>
+   </div></div>
+   <div className="incident-group-grid">
+     {tracked.map(({ candidate, incident: activeIncident }) => (
+       <Link className="incident-group-card" href={`/incidents/${activeIncident.id}`} prefetch={false} key={candidate.key}>
+         <strong>{candidate.service.name} · {candidate.service.status}</strong>
+         <span>{candidate.service.environment} · {candidate.service.errorRate.toFixed(1)}% errors · P95 {formatDuration(candidate.service.p95)}</span>
+         <span>{candidate.finding.requestPath.join(" → ")}</span>
+         <small>Evidence score {Math.min(candidate.finding.score, 95)}/100</small>
+       </Link>
+     ))}
+   </div>
+ </section>}
+ {incident&&<IncidentControls key={incident.id} incident={incident}/>}<div className="incident-metrics"><article><span>Active incidents</span><strong>{candidates.length}</strong><small>{candidates.map(c=>c.service.name).join(", ")||"None"}</small></article><article><span>Failed traces</span><strong>{errorTraces.length}</strong><small>{errorRate.toFixed(1)}% global sample error rate</small></article><article><span>Slowest failure</span><strong>{slowestFailure?formatDuration(slowestFailure.duration_ms??0):"—"}</strong><small>{slowestFailure?.service_name??"No failed trace"}</small></article><article><span>Evidence score</span><strong>{correlation?`${Math.min(correlation.score,95)}/100`:"—"}</strong><small>{correlation?`${correlation.affectedService} → ${correlation.dependency??"unknown"}`:"No finding"}</small></article></div>
  <section className="panel incident-archive" aria-labelledby="incident-archive-title">
    <div className="panel-title">
      <h2 id="incident-archive-title">Recent saved investigations</h2>
