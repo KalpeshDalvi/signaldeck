@@ -16,7 +16,7 @@ const links = [
   ["Alerts", "/alerts"],
 ] as const;
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({ children, workspace }: { children: ReactNode; workspace?: { name: string; context: string } }) {
   const pathname = usePathname();
   return (
     <main className="shell">
@@ -27,7 +27,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link className={pathname === href || (href !== "/" && pathname.startsWith(href)) ? "active" : ""} href={href} key={href}>{label}</Link>
           ))}
         </nav>
-        <div className="workspace"><small>Workspace</small><strong>SignalDeck Lab</strong><span>GKE · Lab</span></div>
+        <div className="workspace"><small>Workspace</small><strong>{workspace?.name ?? "SignalDeck Lab"}</strong><span>{workspace?.context ?? "GKE · Lab"}</span></div>
       </aside>
       <section className="content">{children}</section>
     </main>

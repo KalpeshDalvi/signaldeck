@@ -1,0 +1,63 @@
+.cloud-run-monitor-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.cloud-run-monitor-table {
+  overflow-x: auto;
+}
+.cloud-run-monitor-table table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: start;
+}
+.cloud-run-monitor-table th,
+.cloud-run-monitor-table td {
+  padding: 12px;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.cloud-run-monitor-table th {
+  color: var(--muted);
+  font-size: 13px;
+}
+.cloud-run-monitor-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.cloud-run-target-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 16px;
+}
+.cloud-run-target-picker select {
+  max-width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.cloud-run-catalog-app + .cloud-run-catalog-app {
+  margin-top: 16px;
+}
+.cloud-run-catalog-app h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.cloud-run-catalog-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cloud-run-catalog-links .button {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.cloud-run-catalog-links small {
+  color: var(--muted);
+}
