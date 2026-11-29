@@ -88,6 +88,35 @@ An acknowledgement is shared by responders in the pilot workspace. Apply `006_in
 
 The saved investigation page downloads a Markdown draft with the original evidence IDs, Central Time timestamps, and the archived confidence and follow-up fields. Exports are fetched through the workspace-scoped read API. They omit raw evidence payloads and label the document as a draft. This pilot channel is in-app. Any external delivery worker needs a separately configured receiver and delivery state.
 
+## GKE egress correlation
+
+The Correlation page evaluates an application dependency span, paired destination-side firewall decisions, and an incident-time GKE policy observation. The application span must match the instrumented TCP attempt by trace ID, span ID, and destination. The failed attempt uses the Pod IP and the successful control uses the node IP. The dashboard cites stored IDs and original source references. This rule requires a matched successful comparison. Passive diagnosis from a failed path alone remains a separate enhancement.
+
+- The firewall mismatch requires exact TCP tuples, the same Pod, node and destination, and a matched allow rule whose IPv4 source ranges exclude the failed Pod IP. The application control is shown separately and requires a matched HTTP 2xx for the same route and method.
+- Mechanism corroboration also requires a fresh pre-failure policy snapshot for the same cluster. Autopilot uses a matching `NoSNAT` destination. Standard uses the actual default SNAT setting and the presence of an IP masquerade agent. The initiating change remains unverified pending separate audit evidence. [GKE IP masquerading behavior](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/ip-masquerade-agent)
+- The private ingest service accepts normalized observations at `POST /v1/network-evidence` only when `SIGNALDECK_NETWORK_EVIDENCE_KEY` is configured and differs from its general OTLP key. The endpoint uses the existing Cloud Run authentication boundary and stamps the record origin after authorization. The ordinary OTLP endpoint removes that stamp. Scope the dedicated credential to a controlled evidence producer. Network observations in Correlation follow raw telemetry retention.
+
+### Read-only collection
+
+`node scripts/collect-gke-egress.mjs snapshot PROJECT REGION CLUSTER` reads the cluster ID and policy list before a test window. It outputs the capture time and the selected policy fields without credentials. Use the reported cluster ID in the instrumented probe records.
+
+`node scripts/collect-gke-egress.mjs collect ATTEMPTS_JSON [SNAPSHOT_JSON]` reads destination VPC Firewall Rules Logging within a bounded connection window and emits a normalized OTLP body. It performs read-only requests and never submits evidence. Keep the input and output in a restricted local directory. The input is an object with:
+
+| Field | Contents |
+|---|---|
+| `receiver` | Destination firewall VM's `project`, `instance` and `zone` |
+| `failed`, `control` | Instrumented observations with `traceId`, `spanId`, UTC `at`, `cluster`, `node`, `podUid`, `namespace`, `service`, `environment`, `podIp`, `nodeIp`, `sourcePort`, `destIp`, `destPort` and `result` (`timeout` or `connected`) |
+
+The collection command supports destination-side GCP VPC firewall connection logs for TCP/IPv4. It requires an instrumented tuple that can be matched exactly. If source ports changed in transit, the match is ambiguous, logging metadata is incomplete, or the two verdicts are unavailable, it emits no evidence. A policy observed after the failure cannot establish incident-time configuration. [VPC firewall record format](https://docs.cloud.google.com/vpc/docs/vpc-log-format)
+
+### Accuracy validation
+
+`npm run test:egress-rca` replays labeled scenarios through the same normalization and cause-matching functions. The labels stay in the test harness. Product Validation also exercises the production dashboard, private ingest and read services, and disposable PostgreSQL in Chromium. The browser verifies that ordinary OTLP cannot confer origin and that the dashboard shows original source references, the evidence boundary and control result.
+
+For a held-out sample, run `npm run evaluate:egress-rca -- EVIDENCE_JSON RESPONDER_LABELS_JSON`. Evidence is an array of objects with a unique `id`, the raw provider `entries`, OTLP `traces`, and the `attempts` and optional `snapshot` described above. Include eligible incidents with missing probe data by providing an `id` and omitting `attempts`. The separate labels file contains the matching `id` and a responder-confirmed `mechanism` of `autopilot_no_snat` or `other`. The scorer computes all findings before loading labels and reports aggregate counts only.
+
+Measure precision and coverage independently on responder-labeled, held-out cases before publishing an accuracy claim. Track supported cases, partial findings and abstentions. Keep the evaluated population, mechanism, evidence available at decision time, sample size, and initiating-change accuracy in the release record. A passing synthetic suite establishes regression coverage. An approved lab trial and a separate shadow evaluation are required to establish live performance. Keep Vertex AI disabled for these checks.
+
 ## Cloud cost policy
 
 Do not confuse `min-instances=0` with fully stopped infrastructure. Cloud SQL compute and GKE management/node/pod billing can continue. For a safe low-impact pause, `scripts/pause-signaldeck-lab-safe.ps1` stops only the lab traffic generator with `-Apply`. For a fuller pause, `lab-stop.ps1 -Apply` records all SignalDeck-only deployment replica counts then scales those deployments to zero, without resizing or deleting GKE nodes; `lab-start.ps1 -Apply` restores from the saved local state. Stopping `signaldeck-db` requires the additional explicit `-StopCloudSql` flag after confirming that no Spacical service depends on it. Consult Cloud Billing and verify Spacical service dependencies before stopping a database or cluster. No automated shutdown was applied by this branch.

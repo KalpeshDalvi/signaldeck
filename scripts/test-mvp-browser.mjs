@@ -9,6 +9,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { chromium } from "playwright";
+import { gkeEgressFixture, rawGkeEgressFixture } from "./fixtures/gke-egress.mjs";
+import { buildEgressEvidence } from "./gke-egress-evidence.mjs";
 
 const root = new URL("../", import.meta.url);
 const standalone = new URL(".next/standalone/", root);
@@ -17,6 +19,7 @@ const writerPassword = "fixture-writer";
 const ingestPassword = "fixture-ingest";
 const readerPassword = "fixture-reader";
 const ingestKey = "fixture-ingest-key";
+const networkKey = "fixture-network-key";
 const readKey = "fixture-read-key";
 
 function jsonToken() {
@@ -130,7 +133,7 @@ test("disposable browser completes a linked incident and retains its resolution 
     const ingest = await start(t, {
       file: "cloud-run-ingest/server.js", port: 18799, endpoint: "/healthz",
       env: { ...databaseEnv, PGUSER: "mvp_browser_ingest", PGPASSWORD: ingestPassword,
-        SIGNALDECK_INGESTION_KEY: ingestKey, SIGNALDECK_ARCHIVE_ENABLED: "true" },
+        SIGNALDECK_INGESTION_KEY: ingestKey, SIGNALDECK_NETWORK_EVIDENCE_KEY: networkKey, SIGNALDECK_ARCHIVE_ENABLED: "true" },
     });
     const reader = await start(t, {
       file: "cloud-run-read-api/server.js", port: 18800, endpoint: "/healthz",
@@ -271,6 +274,125 @@ test("disposable browser completes a linked incident and retains its resolution 
       await notes.getByText(new RegExp(successful.traceId)).waitFor();
       await linked.getByRole("link", { name: "Saved investigation " + archive.id }).click();
       await page.getByText(new RegExp(failedServer.source_event_id)).first().waitFor();
+
+      // A simulated firewall drops the Pod source while the same Pod succeeds with the node source.
+      const egress = gkeEgressFixture();
+      assert.equal(egress.simulated.failureAccepted, false);
+      assert.equal(egress.simulated.controlAccepted, true);
+      await postTrace({ body: egress.traces, count: 4 });
+      const correlation = app.origin + "/correlation?minutes=15";
+      const panel = page.locator("article.panel").filter({
+        has: page.getByRole("heading", { name: /Root-cause investigation/ }),
+      });
+      await page.goto(correlation);
+      await panel.getByText("Cause unverified", { exact: true }).waitFor();
+
+      const [snapshot, deniedProbe, deny, acceptedProbe, allow] = egress.logs.resourceLogs[0].scopeLogs[0].logRecords;
+      async function sendObservations(observations, path = "/v1/network-evidence", key = networkKey, status = 202) {
+        const resource = egress.logs.resourceLogs[0].resource;
+        const response = await fetch(ingest.origin + path, {
+          method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+          body: JSON.stringify({ resourceLogs: [{ resource, scopeLogs: [{ logRecords: observations }] }] }),
+        });
+        assert.equal(response.status, status);
+        if (status === 202) assert.equal((await response.json()).accepted, observations.length);
+      }
+      const fabricated = [snapshot, deniedProbe, deny, acceptedProbe, allow].map((event, index) => {
+        const copy = structuredClone(event);
+        copy.attributes.push({ key: "signaldeck.network.verified_origin", value: {
+          stringValue: ["gke_policy_read", "instrumented_probe", "gcp_firewall_log", "instrumented_probe", "gcp_firewall_log"][index],
+        } });
+        return copy;
+      });
+      await sendObservations(fabricated, "/v1/network-evidence", ingestKey, 401);
+      await sendObservations(fabricated, "/v1/logs", ingestKey);
+      await page.reload();
+      await panel.getByText("Cause unverified", { exact: true }).waitFor();
+
+      const unrelatedDeny = structuredClone(deny);
+      unrelatedDeny.attributes.find(item => item.key === "source.port").value.intValue = "42600";
+      await sendObservations([deniedProbe, unrelatedDeny, acceptedProbe, allow]);
+      await page.reload();
+      await panel.getByText("Cause unverified", { exact: true }).waitFor();
+
+      const otherNodeSnapshot = structuredClone(snapshot);
+      otherNodeSnapshot.attributes.find(item => item.key === "k8s.node.name").value.stringValue = "unrelated-node";
+      await sendObservations([deny, otherNodeSnapshot]);
+      await page.reload();
+      await panel.getByRole("heading", { name: "checkout could not reach payments" }).waitFor();
+      await panel.getByText("We confirmed the firewall block. The GKE setting behind it is still unknown.").waitFor();
+      assert.equal(await panel.getByText("GKE Pod traffic lacked IP masquerading", { exact: true }).count(), 0);
+
+      await sendObservations([snapshot]);
+      await page.reload();
+      await panel.getByRole("heading", { name: "checkout could not reach payments" }).waitFor();
+      await panel.getByText("The GKE network settings kept the Pod’s own IP address on traffic to this destination.").waitFor();
+      await panel.getByText("The firewall accepted the node’s IP address, and the same application request succeeded.").waitFor();
+      await panel.getByText(/The change that led to the failure is still unknown/).waitFor();
+      assert.equal(await panel.locator("details").getAttribute("open"), null);
+      const diagram = panel.getByRole("figure", { name: "Traffic diagram" });
+      await diagram.getByRole("heading", { name: "Traffic diagram" }).waitFor();
+      await panel.getByRole("link", { name: "View traffic diagram" }).click();
+      assert.equal(new URL(page.url()).hash, "#traffic-diagram");
+      assert.equal(await panel.locator("details").getAttribute("open"), null);
+      assert.equal(await page.getByRole("heading", { name: "Causal model" }).isVisible(), false);
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+      const evidenceDisclosure = panel.getByText("Open technical RCA", { exact: true });
+      await evidenceDisclosure.focus();
+      await page.keyboard.press("Enter");
+      await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
+      await panel.getByText(/firewall with Pod source 10\.52\.4\.17, outside 10\.10\.0\.0\/24/).waitFor();
+      await panel.getByText(/while preserving the approved firewall source range/).waitFor();
+      await panel.getByRole("heading", { name: "Evidence chain" }).waitFor();
+      const failedPath = diagram.locator(".rca-path-denied");
+      const controlPath = diagram.locator(".rca-path-allowed");
+      await failedPath.getByText("10.52.4.17:41501", { exact: true }).waitFor();
+      await failedPath.getByText("HTTP 500", { exact: true }).waitFor();
+      await controlPath.getByText("10.10.0.14:41502", { exact: true }).waitFor();
+      await controlPath.getByText("HTTP 200", { exact: true }).waitFor();
+      assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+      await page.setViewportSize({ width: 1280, height: 720 });
+      const { rows: policy } = await db.query(`
+        SELECT id FROM public.telemetry_events WHERE workspace_id='default'
+          AND attributes->>'event.name'='signaldeck.gke.snat_snapshot'
+          AND attributes->>'k8s.node.name'='fixture-node'
+          AND attributes->>'signaldeck.network.verified_origin'='gke_policy_read'
+      `);
+      assert.equal(policy.length, 1);
+      const displayed = await panel.locator("small").allTextContents();
+      assert.equal(displayed.filter(value => value.includes("Source ID:")).length, 8);
+      assert.ok(displayed.includes("Source ID: " + policy[0].id));
+      // In Autopilot the cause can be a NoSNAT destination policy even with the managed agent present.
+      await db.query("DELETE FROM public.telemetry_events WHERE workspace_id='default'");
+      const autopilot = rawGkeEgressFixture();
+      await postTrace({ body: autopilot.traces, count: 4 });
+      const unrelatedPolicy = structuredClone(autopilot.snapshot);
+      unrelatedPolicy.policies[0].spec.destinations[0].cidr = "203.0.113.0/24";
+      const partial = buildEgressEvidence(autopilot.attempts, autopilot.entries, unrelatedPolicy);
+      assert.equal(partial.status, "firewall_pair_only");
+      await sendObservations(partial.payload.resourceLogs[0].scopeLogs[0].logRecords);
+      await page.reload();
+      await panel.getByText("We confirmed the firewall block. The GKE setting behind it is still unknown.").waitFor();
+      await panel.getByText("Open technical RCA", { exact: true }).click();
+      await panel.getByText("GKE setting remains unverified", { exact: true }).waitFor();
+      assert.equal(await panel.getByRole("link", { name: "GKE configuration record" }).count(), 0);
+      const complete = buildEgressEvidence(autopilot.attempts, autopilot.entries, autopilot.snapshot);
+      assert.equal(complete.status, "policy_observed");
+      const normalized = complete.payload.resourceLogs[0].scopeLogs[0].logRecords;
+      await sendObservations([normalized.at(-1)]);
+      await page.reload();
+      await panel.getByRole("heading", { name: "checkout could not reach payments" }).waitFor();
+      await panel.getByText("Open technical RCA", { exact: true }).click();
+      await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
+      await panel.getByText(/GKE Autopilot NoSNAT policy preserved the Pod source for this destination/).first().waitFor();
+      await panel.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
+      await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
+      await panel.getByText("198.51.100.23/32", { exact: true }).waitFor();
+      await panel.getByRole("link", { name: "GKE configuration record", exact: true }).click();
+      const targeted = panel.locator(".rca-source-list li:target");
+      await targeted.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
+      console.log("The RCA identified the GKE Standard and Autopilot fixture mechanisms from their observations. The visible traffic diagram worked while the technical RCA was closed, and the evidence chain linked to original records.");
     } finally {
       await browser.close();
     }
