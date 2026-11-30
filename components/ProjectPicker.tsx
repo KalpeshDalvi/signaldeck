@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { AlertProject } from "@/lib/project-alerts";
+import "./project-picker.css";
 
 type ProjectOption = Pick<AlertProject, "id" | "label" | "description" | "searchText">;
 

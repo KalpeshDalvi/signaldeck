@@ -363,6 +363,11 @@ test("disposable browser completes a linked incident and retains its resolution 
       await labSection.getByRole("heading", { name: "Lab trace activity" }).waitFor();
       await page.getByRole("heading", { name: "Cloud Run request activity" }).first().waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await picker.click();
+      await filter.getByRole("searchbox", { name: "Search projects" }).waitFor();
+      assert.equal(await filter.evaluate(element => getComputedStyle(element).position), "absolute");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await filter.getByRole("searchbox", { name: "Search projects" }).press("Escape");
 
       await page.goto(production.origin + "/?project=gcp-fixture-project");
       await page.getByRole("heading", { name: "Cloud Run request activity" }).first().waitFor();
