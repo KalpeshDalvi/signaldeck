@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
 import { TimeVolume } from "@/components/TelemetryVisuals";
 import { formatDuration, formatRate, summarizeOverview } from "@/lib/analytics";
+import { ProjectObservability, type ProjectViewParams } from "@/components/ProjectObservability";
 import { alertSources } from "@/lib/project-alerts";
 import { readTelemetry, type TelemetryRecord } from "@/lib/telemetry";
 import { formatCentralTime } from "@/lib/time";
@@ -21,8 +22,9 @@ function isError(record: TelemetryRecord) {
   return (record.status_code ?? 0) >= 500 || record.severity?.toUpperCase() === "ERROR";
 }
 
-export default async function Home() {
-  const projectAlerts = alertSources().length > 0;
+export default async function Home({ searchParams }: { searchParams: Promise<ProjectViewParams> }) {
+  const sources = alertSources();
+  if (sources.length) return <ProjectObservability view="overview" sources={sources} params={await searchParams} />;
   const records = await readTelemetry(500);
   const summary = summarizeOverview(records);
   const traces = records.filter(record => record.signal_type === "trace");
@@ -40,9 +42,7 @@ export default async function Home() {
   return <div className="overview">
     <PageHeader eyebrow="WORKSPACE" title="Overview" description="See what’s running, what’s failing, and where to investigate.">
       {newest > 0 && <span className="overview-recency">Latest signal <time dateTime={new Date(newest).toISOString()}>{formatCentralTime(newest)}</time></span>}
-      {projectAlerts
-        ? <Link className="button primary" href="/alerts" prefetch={false}>View project alerts</Link>
-        : <Link className="button primary" href="/connect"><span aria-hidden="true">＋</span> Add environment</Link>}
+      <Link className="button primary" href="/connect"><span aria-hidden="true">＋</span> Add environment</Link>
     </PageHeader>
 
     <section className="overview-metrics" aria-label="Telemetry summary">

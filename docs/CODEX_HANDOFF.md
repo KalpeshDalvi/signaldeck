@@ -277,6 +277,12 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - The dashboard groups Cloud Run services by GCP project while preserving the Lab archive as a separate scope. Each Cloud Run alert identifies the source application and GCP project. The picker selects from sources the deployment has configured.
 - The local production build and disposable Chromium drill passed, including project grouping, search by service and project ID, multi-select, reset, mobile width, keyboard Escape, unknown-project rejection, and the server-error drilldown. Merge and dashboard rollout await explicit approval.
 
+### Project monitoring views candidate · November 30, 2026 Central
+
+- Read-only production checks found Overview, Incidents, and Correlation were using Lab-only readers. The production Traces request returned HTTP 500 on an empty trace sample. Signed-in Lab Traces had span data in the 24-hour view.
+- The candidate adds scoped data and charts to the four production views and preserves the project filter across them. Lab uses saved investigations and a bounded span projection. Spacical uses its existing request logs. Distributed Spacical tracing requires application instrumentation. The legacy Traces view now handles an empty selection.
+- Disposable PostgreSQL and Chromium verified the reader projection, denial with the wrong credential, cross-workspace exclusion, safe span fields, both data sources, cross-view filtering, a failed path to the trace waterfall, and the empty and unavailable cases. Merge and rollout of the reader and production dashboard await approval, including the dedicated trace-feed secret. No migration is needed.
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

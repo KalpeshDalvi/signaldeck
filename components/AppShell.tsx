@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, type ReactNode } from "react";
 
 const navigation = [
   {
@@ -26,9 +26,46 @@ const navigation = [
   },
 ];
 
-export function AppShell({ children, workspace }: {
+const projectPages = new Set(["/", "/alerts", "/incidents", "/correlation", "/traces"]);
+
+function Navigation({ pathname, query = "", projectScope = false }: {
+  pathname: string; query?: string; projectScope?: boolean;
+}) {
+  return (
+    <nav className="app-navigation" aria-label="Main navigation">
+      {navigation.map(group => (
+        <div className="navigation-group" key={group.label}>
+          <p className="navigation-label">{group.label}</p>
+          {group.links.map(({ label, href, mark }) => {
+            const active = pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
+            const target = query && projectPages.has(href) ? `${href}?${query}` : href;
+            return (
+              <Link className={active ? "active" : undefined} aria-current={active ? "page" : undefined}
+                href={target} key={href} prefetch={projectScope && projectPages.has(href) ? false : undefined}>
+                <span className="navigation-mark" aria-hidden="true">{mark}</span>
+                {label}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function ProjectNavigation({ pathname }: { pathname: string }) {
+  const params = useSearchParams();
+  const project = new URLSearchParams();
+  if (projectPages.has(pathname)) {
+    for (const id of params.getAll("project")) project.append("project", id);
+  }
+  return <Navigation pathname={pathname} query={project.toString()} projectScope />;
+}
+
+export function AppShell({ children, workspace, projectScope = false }: {
   children: ReactNode;
   workspace?: { name: string; context: string };
+  projectScope?: boolean;
 }) {
   const pathname = usePathname();
   return (
@@ -39,22 +76,11 @@ export function AppShell({ children, workspace }: {
           <span className="logo signaldeck-mark" aria-hidden="true"><i /><i /><i /></span>
           <strong>SignalDeck</strong>
         </Link>
-        <nav className="app-navigation" aria-label="Main navigation">
-          {navigation.map(group => (
-            <div className="navigation-group" key={group.label}>
-              <p className="navigation-label">{group.label}</p>
-              {group.links.map(({ label, href, mark }) => {
-                const active = pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
-                return (
-                  <Link className={active ? "active" : undefined} aria-current={active ? "page" : undefined} href={href} key={href}>
-                    <span className="navigation-mark" aria-hidden="true">{mark}</span>
-                    {label}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
+        {projectScope ? (
+          <Suspense fallback={<Navigation pathname={pathname} projectScope />}>
+            <ProjectNavigation pathname={pathname} />
+          </Suspense>
+        ) : <Navigation pathname={pathname} />}
         <div className="workspace">
           <span className="workspace-mark" aria-hidden="true">S</span>
           <div>

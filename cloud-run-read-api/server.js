@@ -8,7 +8,11 @@ const port = Number(process.env.PORT || 8080);
 const workspace = process.env.SIGNALDECK_WORKSPACE_ID;
 const key = process.env.SIGNALDECK_READ_KEY;
 const alertFeedKey = process.env.SIGNALDECK_ALERT_FEED_KEY;
+const projectSpansKey = process.env.SIGNALDECK_PROJECT_SPANS_KEY;
 if (alertFeedKey && alertFeedKey === key) throw new Error("Alert feed requires a distinct read key");
+if (projectSpansKey && (projectSpansKey === key || projectSpansKey === alertFeedKey)) {
+  throw new Error("Project spans require a distinct read key");
+}
 const pool = new pg.Pool({
   host: process.env.PGHOST, database: process.env.PGDATABASE,
   user: process.env.PGUSER, password: process.env.PGPASSWORD,
@@ -60,6 +64,45 @@ const server = http.createServer(async (req, res) => {
         [workspace]
       );
       return send(res, 200, { workspace_id: workspace, alerts: result.rows });
+    }
+    if (url.pathname === "/v1/project-spans") {
+      if (!projectSpansKey) return send(res, 404, { error: "not_found" });
+      if (!authorized(req.headers.authorization, projectSpansKey)) return send(res, 401, { error: "unauthorized" });
+      if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
+      const minutes = Number(url.searchParams.get("minutes") ?? "1440");
+      if (![15, 60, 360, 1440, 10080].includes(minutes)) return send(res, 400, { error: "invalid_time_range" });
+      const now = Date.now();
+      // Projected span metadata preserves lineage without exposing logs, paths, arbitrary attributes or payloads.
+      const result = await pool.query(
+        `WITH recent AS MATERIALIZED (
+           SELECT trace_id, observed_at
+           FROM public.telemetry_events
+           WHERE workspace_id = $1 AND signal_type = 'trace'
+             AND observed_at BETWEEN $2::timestamptz AND $3::timestamptz
+             AND trace_id ~ '^[0-9a-fA-F]{32}$' AND span_id ~ '^[0-9a-fA-F]{16}$'
+             AND message !~* '(healthz|readyz|livez|/health)([/?[:space:]]|$)'
+           ORDER BY observed_at DESC, id DESC LIMIT 750
+         ), selected AS (
+           SELECT trace_id, MAX(observed_at) AS latest FROM recent
+           GROUP BY trace_id ORDER BY latest DESC, trace_id LIMIT 50
+         )
+         SELECT t.id, t.trace_id, t.span_id,
+                CASE WHEN t.parent_span_id ~ '^[0-9a-fA-F]{16}$' THEN t.parent_span_id END AS parent_span_id,
+                CASE WHEN t.service_name ~ '^[a-zA-Z0-9_.:-]{1,128}$' THEN t.service_name ELSE 'unknown' END AS service_name,
+                CASE WHEN t.environment ~ '^[a-zA-Z0-9_.:-]{1,128}$' THEN t.environment ELSE 'unknown' END AS environment,
+                t.observed_at, t.duration_ms, t.status_code,
+                COALESCE(t.status_code >= 500, false) OR upper(coalesce(t.severity,'')) = 'ERROR' AS failed,
+                CASE WHEN COALESCE(t.attributes->>'http.request.method',t.attributes->>'http.method')
+                     IN ('GET','POST','PUT','DELETE','PATCH','OPTIONS','HEAD','CONNECT','TRACE')
+                     THEN COALESCE(t.attributes->>'http.request.method',t.attributes->>'http.method') END AS method
+         FROM selected JOIN public.telemetry_events t ON t.trace_id = selected.trace_id
+         WHERE t.workspace_id = $1 AND t.signal_type = 'trace'
+           AND t.observed_at BETWEEN $2::timestamptz AND $3::timestamptz
+           AND t.span_id ~ '^[0-9a-fA-F]{16}$'
+         ORDER BY selected.latest DESC, t.observed_at ASC, t.id ASC LIMIT 500`,
+        [workspace, new Date(now - minutes * 60_000).toISOString(), new Date(now).toISOString()]
+      );
+      return send(res, 200, { workspace_id: workspace, spans: result.rows });
     }
     if (!authorized(req.headers.authorization)) return send(res, 401, { error: "unauthorized" });
     if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });

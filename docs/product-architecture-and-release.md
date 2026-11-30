@@ -139,6 +139,14 @@ Configure `SIGNALDECK_ALERT_FEED_KEY` on the private Lab read API and the produc
 
 Verify that the production IAP audience is authorized to see Lab alert summaries before enabling the feed. Stage the read API and production dashboard images. When configuring a tagged read API URL in a zero-traffic dashboard revision, set `SIGNALDECK_ALERT_FEED_API_AUDIENCE` to the read API’s canonical origin. Verify the previous Lab client still works, and exercise both filters with a signed-in operator. Verify the feed key cannot read full telemetry or investigation details. Roll back production dashboard traffic first if the UI checks fail. Roll back the read API separately if its existing consumers are affected. Current Spacical log view data remains available through **Services**.
 
+## Project monitoring views
+
+Production Overview, Incidents, Correlation, and Traces use the same configured project picker as Alerts. The sidebar retains the selected project scope across those pages. Cloud Run connections surface request counts, response failures, latency, and errors by deployed revision using the existing request-log views. These measurements come from a bounded 24-hour sample. Cloud Run request logs provide request signals, and an OpenTelemetry instrumentation connection supplies dependency spans.
+
+Lab Overview, Correlation, and Traces read the optional `GET /v1/project-spans` projection from the private Lab reader. The reader enforces its configured workspace, caps the sample at 50 trace IDs and 500 spans, and returns timing, status, service names and span lineage. It omits arbitrary attributes, messages, paths and payloads. Use a new version-pinned `SIGNALDECK_PROJECT_SPANS_KEY` on both runtimes. Scope access to that secret to the private reader and production monitor identities. Keep the existing general Lab and alert-summary credentials distinct. The scoped key authorizes only the new span projection. The existing archive feed supplies saved investigation links, and operators manage incident lifecycle in Lab.
+
+After approval, stage the reader and dashboard revisions behind their existing access controls. The production preview can use the reader's tag URL with the existing canonical audience override. Verify the workspace allowlist, old credentials, each new project view, spans in the selected time window, and the masked failure and empty states. Then promote the reader and the production dashboard. Keep the previous revisions as rollback targets. This rollout uses existing schema, read roles, and request-log views.
+
 ## Release state
 
 The IAP-protected internal pilot is live. The latest revisions, lab results, and rollback points are recorded in the [handoff](CODEX_HANDOFF.md).

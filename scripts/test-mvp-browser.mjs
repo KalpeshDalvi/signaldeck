@@ -22,6 +22,7 @@ const ingestKey = "fixture-ingest-key";
 const networkKey = "fixture-network-key";
 const readKey = "fixture-read-key";
 const alertFeedKey = "fixture-alert-feed-key";
+const projectSpansKey = "fixture-project-spans-key";
 
 function jsonToken() {
   const encode = input => Buffer.from(JSON.stringify(input)).toString("base64url");
@@ -138,7 +139,7 @@ test("disposable browser completes a linked incident and retains its resolution 
     });
     const reader = await start(t, {
       file: "cloud-run-read-api/server.js", port: 18800, endpoint: "/healthz",
-      env: { ...databaseEnv, PGUSER: "mvp_browser_reader", PGPASSWORD: readerPassword, SIGNALDECK_READ_KEY: readKey, SIGNALDECK_ALERT_FEED_KEY: alertFeedKey },
+      env: { ...databaseEnv, PGUSER: "mvp_browser_reader", PGPASSWORD: readerPassword, SIGNALDECK_READ_KEY: readKey, SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey },
     });
     async function postTrace(fixture) {
       const response = await fetch(ingest.origin + "/v1/traces", {
@@ -165,9 +166,13 @@ test("disposable browser completes a linked incident and retains its resolution 
     });
     let failAlertFeed = false;
     let alertFeedReads = 0;
+    let failProjectSpans = false;
     const gateway = await serve(t, async (request, response) => {
-      const isAlertFeed = request.url === "/v1/alert-feed";
-      if (request.headers.authorization !== "Bearer " + (isAlertFeed ? alertFeedKey : readKey) ||
+      const pathname = new URL(request.url, reader.origin).pathname;
+      const isAlertFeed = pathname === "/v1/alert-feed";
+      const isProjectSpans = pathname === "/v1/project-spans";
+      const requiredKey = isAlertFeed ? alertFeedKey : isProjectSpans ? projectSpansKey : readKey;
+      if (request.headers.authorization !== "Bearer " + requiredKey ||
           request.headers["x-serverless-authorization"] !== "Bearer " + token) {
         response.writeHead(401).end();
         return;
@@ -176,6 +181,7 @@ test("disposable browser completes a linked incident and retains its resolution 
         alertFeedReads++;
         if (failAlertFeed) { response.writeHead(503).end(); return; }
       }
+      if (isProjectSpans && failProjectSpans) { response.writeHead(503).end(); return; }
       try {
         const target = new URL(reader.origin);
         const requested = new URL(request.url, reader.origin);
@@ -201,6 +207,18 @@ test("disposable browser completes a linked incident and retains its resolution 
     const app = await dashboard();
     const failure = traceFixture(500, true);
     await postTrace(failure);
+    const { rows: [observedDependency] } = await db.query(`
+      INSERT INTO public.telemetry_events
+        (workspace_id,signal_type,service_name,environment,message,trace_id,span_id,parent_span_id,duration_ms,status_code,attributes)
+      VALUES ('default','trace','inventory','lab','private fixture operation',$1,$2,$3,7,200,
+        '{"http.request.method":"GET","db.statement":"private fixture payload"}')
+      RETURNING id
+    `, [failure.traceId, randomBytes(8).toString("hex"), failure.body.resourceSpans[0].scopeSpans[0].spans[1].spanId]);
+    await db.query(`
+      INSERT INTO public.telemetry_events
+        (workspace_id,signal_type,service_name,environment,message,trace_id,span_id,duration_ms)
+      VALUES ('other','trace','hidden-workload','other','private cross-workspace span',$1,$2,8)
+    `, [failure.traceId, randomBytes(8).toString("hex")]);
     const { rows: [archive] } = await db.query(`
       SELECT id FROM public.investigations WHERE workspace_id='default' AND impacted_service='checkout'
     `);
@@ -219,6 +237,23 @@ test("disposable browser completes a linked incident and retains its resolution 
     assert.equal(feed.workspace_id, "default");
     assert.deepEqual(feed.alerts.map(alert => alert.id), [archive.id]);
     assert.deepEqual(Object.keys(feed.alerts[0]).sort(), ["created_at", "environment", "id", "impacted_service"]);
+    for (const key of [readKey, alertFeedKey]) {
+      assert.equal((await requestFeed("/v1/project-spans", key)).status, 401);
+    }
+    for (const path of ["/v1/telemetry", "/v1/alert-feed", "/v1/investigations/" + archive.id]) {
+      assert.equal((await requestFeed(path, projectSpansKey)).status, 401);
+    }
+    assert.equal((await requestFeed("/v1/project-spans", projectSpansKey, "POST")).status, 405);
+    assert.equal((await requestFeed("/v1/project-spans?minutes=1", projectSpansKey)).status, 400);
+    const projected = await requestFeed("/v1/project-spans?minutes=60&workspace=other", projectSpansKey);
+    assert.equal(projected.status, 200);
+    const spanFeed = await projected.json();
+    assert.equal(spanFeed.workspace_id, "default");
+    assert.equal(spanFeed.spans.length, 3);
+    assert.ok(spanFeed.spans.every(span => span.trace_id === failure.traceId));
+    assert.ok(spanFeed.spans.some(span => span.id === observedDependency.id && span.method === "GET"));
+    assert.doesNotMatch(JSON.stringify(spanFeed), /private fixture|hidden-workload|db.statement|http.route/);
+
 
     const production = await start(t, {
       file: "server.js", cwd: standalone, port: 18802, endpoint: "/api/health",
@@ -228,7 +263,7 @@ test("disposable browser completes a linked incident and retains its resolution 
         NODE_OPTIONS: "--import=" + new URL("scripts/fixtures/cloud-run-alert-logging.mjs", root).href,
         SIGNALDECK_WORKSPACE_ID: "spacical-production",
         SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_API_AUDIENCE: reader.origin,
-        SIGNALDECK_ALERT_FEED_KEY: alertFeedKey,
+        SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey,
         SIGNALDECK_ALERT_FEED_WORKSPACE: "default", SIGNALDECK_ALERT_FEED_DASHBOARD_URL: app.origin,
         SIGNALDECK_CLOUD_RUN_MONITOR_WORKSPACE: "spacical-production",
         SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([
@@ -321,6 +356,49 @@ test("disposable browser completes a linked incident and retains its resolution 
       await alerts.getByText("Alerts unavailable for SignalDeck Lab.").waitFor();
       await alerts.getByText("HTTP 503", { exact: true }).waitFor();
       failAlertFeed = false;
+
+      const labSection = page.getByRole("region", { name: "SignalDeck Lab", exact: true });
+      const mainNav = page.getByRole("navigation", { name: "Main navigation" });
+      await page.goto(production.origin + "/");
+      await labSection.getByRole("heading", { name: "Lab trace activity" }).waitFor();
+      await page.getByRole("heading", { name: "Cloud Run request activity" }).first().waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+      await page.goto(production.origin + "/?project=gcp-fixture-project");
+      await page.getByRole("heading", { name: "Cloud Run request activity" }).first().waitFor();
+      assert.equal(await labSection.count(), 0);
+      await mainNav.getByRole("link", { name: "Incidents", exact: true }).click();
+      await page.waitForURL(url => url.pathname === "/incidents" && url.searchParams.get("project") === "gcp-fixture-project");
+      await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
+      assert.equal(await labSection.count(), 0);
+      await page.goto(production.origin + "/incidents");
+      await labSection.getByRole("link", { name: "Review saved evidence" }).waitFor();
+      await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
+
+      await page.goto(production.origin + "/correlation?project=lab&project=gcp-fixture-project");
+      await labSection.getByRole("heading", { name: "Observed failed paths" }).waitFor();
+      await labSection.locator(".project-path").filter({ hasText: "inventory" }).waitFor();
+      await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
+      await labSection.getByRole("link", { name: "Open trace" }).click();
+      await page.waitForURL(url => url.pathname === "/traces" && url.searchParams.get("trace") === failure.traceId);
+      await labSection.locator(".waterfall-row").first().waitFor();
+      assert.equal(await labSection.locator(".waterfall-row").count(), 3);
+      assert.equal(new URL(page.url()).searchParams.getAll("project").length, 2);
+      await labSection.getByRole("heading", { name: "Lab trace outcomes" }).waitFor();
+      await page.getByText("This connection supplies request logs.", { exact: false }).first().waitFor();
+      assert.equal(await labSection.getByText(/private fixture/).count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+      failProjectSpans = true;
+      await page.goto(production.origin + "/traces");
+      await labSection.getByText("The Lab span feed is unavailable.").waitFor();
+      await page.getByRole("heading", { name: "Cloud Run request activity" }).first().waitFor();
+      failProjectSpans = false;
+      await db.query("DELETE FROM public.telemetry_events WHERE id = $1", [observedDependency.id]);
+
+      const noTraces = await page.goto(app.origin + "/traces?service=missing-fixture");
+      assert.equal(noTraces.status(), 200);
+      await page.getByRole("heading", { name: "No matching traces" }).waitFor();
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(app.origin + "/");
       const navigation = page.getByRole("navigation", { name: "Main navigation" });

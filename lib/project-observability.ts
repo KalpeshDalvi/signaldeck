@@ -1,0 +1,108 @@
+import { readCloudRunRequests } from "./cloud-run-monitor";
+import { readProjectArchive, type AlertSource } from "./project-alerts";
+import { getReadApiIdentityToken } from "./read-api-auth";
+import type { TelemetryRecord } from "./telemetry";
+
+export type ProjectView = "overview" | "incidents" | "correlation" | "traces";
+type Lab = Extract<AlertSource, { kind: "archive" }>;
+type CloudRun = Extract<AlertSource, { kind: "cloud-run" }>;
+type Spans =
+  | { status: "available"; records: TelemetryRecord[] }
+  | { status: "unavailable" | "not_configured" };
+
+export type ProjectObservation =
+  | {
+      kind: "archive";
+      source: Lab;
+      spans: Spans | null;
+      archive: Awaited<ReturnType<typeof readProjectArchive>> | null;
+    }
+  | {
+      kind: "cloud-run";
+      source: CloudRun;
+      requests: Awaited<ReturnType<typeof readCloudRunRequests>>;
+    };
+
+export const projectTraceRanges = [
+  [15, "15 min"], [60, "1 hour"], [360, "6 hours"], [1440, "24 hours"], [10080, "7 days"],
+] as const;
+
+const traceId = /^[0-9a-f]{32}$/i;
+const spanId = /^[0-9a-f]{16}$/i;
+const label = /^[a-zA-Z0-9_.:-]{1,128}$/;
+const methods = new Set(["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT", "TRACE"]);
+
+function decodeSpan(input: unknown, workspace: string): TelemetryRecord | null {
+  if (!input || typeof input !== "object") return null;
+  const row = input as Record<string, unknown>;
+  if (typeof row.trace_id !== "string" || !traceId.test(row.trace_id) ||
+      typeof row.span_id !== "string" || !spanId.test(row.span_id) ||
+      typeof row.service_name !== "string" || !label.test(row.service_name) ||
+      typeof row.environment !== "string" || !label.test(row.environment) ||
+      typeof row.observed_at !== "string" || !Number.isFinite(Date.parse(row.observed_at))) return null;
+
+  const status = typeof row.status_code === "number" && Number.isInteger(row.status_code) &&
+    row.status_code >= 100 && row.status_code <= 599 ? row.status_code : undefined;
+  const method = typeof row.method === "string" && methods.has(row.method) ? row.method : undefined;
+  return {
+    id: typeof row.id === "string" && /^[a-f0-9-]{36}$/i.test(row.id) ? row.id : undefined,
+    workspace_id: workspace, signal_type: "trace", service_name: row.service_name, environment: row.environment,
+    severity: row.failed === true ? "ERROR" : undefined,
+    message: method ? (status ? `${method} · HTTP ${status}` : method) : (status ? `HTTP ${status}` : "Application span"),
+    trace_id: row.trace_id.toLowerCase(), span_id: row.span_id.toLowerCase(),
+    parent_span_id: typeof row.parent_span_id === "string" && spanId.test(row.parent_span_id)
+      ? row.parent_span_id.toLowerCase() : undefined,
+    duration_ms: typeof row.duration_ms === "number" && Number.isFinite(row.duration_ms) && row.duration_ms >= 0
+      ? row.duration_ms : undefined,
+    status_code: status, observed_at: row.observed_at,
+    attributes: method ? { "http.request.method": method } : {},
+  };
+}
+
+async function readProjectSpans(source: Lab, minutes: number): Promise<Spans> {
+  const key = process.env.SIGNALDECK_PROJECT_SPANS_KEY;
+  if (!key) return { status: "not_configured" };
+  try {
+    const idToken = await getReadApiIdentityToken(source.audience);
+    if (!idToken) return { status: "unavailable" };
+    const url = new URL("/v1/project-spans", source.api);
+    url.searchParams.set("minutes", String(minutes));
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${key}`, "X-Serverless-Authorization": idToken },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return { status: "unavailable" };
+    const feed = await response.json();
+    if (feed?.workspace_id !== source.workspace || !Array.isArray(feed.spans)) return { status: "unavailable" };
+
+    const records = new Map<string, TelemetryRecord>();
+    for (const item of feed.spans.slice(0, 500)) {
+      const record = decodeSpan(item, source.workspace);
+      if (!record) return { status: "unavailable" };
+      const id = `${record.trace_id}:${record.span_id}`;
+      if (!records.has(id)) records.set(id, record);
+    }
+    return { status: "available", records: [...records.values()] };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+export async function readProjectObservations(sources: AlertSource[], view: ProjectView, minutes: number) {
+  const observations: ProjectObservation[] = [];
+  for (let offset = 0; offset < sources.length; offset += 5) {
+    const batch = sources.slice(offset, offset + 5).map(async (source): Promise<ProjectObservation> => {
+      if (source.kind === "cloud-run") {
+        const requests = await readCloudRunRequests(source.target, { errorsOnly: view === "incidents" || view === "correlation" });
+        return { kind: source.kind, source, requests };
+      }
+      const [spans, archive] = await Promise.all([
+        view === "incidents" ? null : readProjectSpans(source, minutes),
+        view === "traces" || view === "correlation" ? null : readProjectArchive(source),
+      ]);
+      return { kind: source.kind, source, spans, archive };
+    });
+    observations.push(...await Promise.all(batch));
+  }
+  return observations;
+}

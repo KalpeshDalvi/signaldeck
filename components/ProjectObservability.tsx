@@ -1,0 +1,235 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { PageHeader } from "@/components/AppShell";
+import { ProjectPicker } from "@/components/ProjectPicker";
+import { CountMix, RankedBars, TimeVolume } from "@/components/TelemetryVisuals";
+import { TraceWaterfall } from "@/components/TraceWaterfall";
+import { formatDuration, percentile } from "@/lib/analytics";
+import { cloudRunMonitorHref } from "@/lib/cloud-run-monitor";
+import { groupAlertProjects, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
+import { projectTraceRanges, readProjectObservations, type ProjectObservation, type ProjectView } from "@/lib/project-observability";
+import { formatCentralDateTime } from "@/lib/time";
+import { buildTraceSummaries, type TraceSummary } from "@/lib/trace-analysis";
+import "@/app/project-observability.css";
+
+type LabObservation = Extract<ProjectObservation, { kind: "archive" }>;
+type RequestObservation = Extract<ProjectObservation, { kind: "cloud-run" }>;
+export type ProjectViewParams = { project?: string | string[]; minutes?: string; trace?: string };
+
+const views = {
+  overview: { path: "/", title: "Overview", description: "Request health and application traces across connected projects." },
+  incidents: { path: "/incidents", title: "Incidents", description: "Review saved investigations and recent server failures by project." },
+  correlation: { path: "/correlation", title: "Correlation", description: "Follow observed dependencies and compare failures by deployed revision." },
+  traces: { path: "/traces", title: "Traces", description: "Explore application spans and request activity for the selected projects." },
+} as const;
+
+function viewHref(view: ProjectView | "alerts", selectedIds: string[], options?: { minutes?: number; trace?: string }) {
+  const query = new URLSearchParams();
+  for (const id of selectedIds) query.append("project", id);
+  if (options?.minutes) query.set("minutes", String(options.minutes));
+  if (options?.trace) query.set("trace", options.trace);
+  const path = view === "alerts" ? "/alerts" : views[view].path;
+  return query.size ? path + "?" + query.toString() : path;
+}
+
+export function ProjectObservability({ sources, view, params }: {
+  sources: AlertSource[]; view: ProjectView; params: ProjectViewParams;
+}) {
+  const projects = groupAlertProjects(sources);
+  const selection = selectAlertProjects(projects, params.project);
+  if (!selection) notFound();
+  const { path, title, description } = views[view];
+  const minutes = projectTraceRanges.find(([value]) => String(value) === params.minutes)?.[0] ?? 1440;
+
+  return <>
+    <PageHeader eyebrow="PROJECT MONITORING" title={title} description={description}>
+      <ProjectPicker key={selection.selectedIds.join(",")} action={path}
+        minutes={view === "traces" || view === "correlation" ? minutes : undefined}
+        options={projects.map(({ id, label, description, searchText }) => ({ id, label, description, searchText }))}
+        selectedIds={selection.selectedIds} />
+    </PageHeader>
+    {view === "overview" && <div className="project-observability-links">
+      <Link className="button" href={viewHref("alerts", selection.selectedIds)} prefetch={false}>View project alerts</Link>
+    </div>}
+    {(view === "traces" || view === "correlation") && <nav className="trace-timebar" aria-label="Lab span time range">
+      <span>Lab span window</span>
+      {projectTraceRanges.map(([range, label]) => (
+        <Link key={range} href={viewHref(view, selection.selectedIds, { minutes: range })} prefetch={false}
+          aria-current={range === minutes ? "page" : undefined} className={range === minutes ? "active" : undefined}>{label}</Link>
+      ))}
+    </nav>}
+    <Suspense key={`${selection.selectedIds.join(",")}:${minutes}:${params.trace ?? ""}`} fallback={<p role="status">Loading project data…</p>}>
+      <ObservationList view={view} sources={selection.projects.flatMap(project => project.sources)}
+        selectedIds={selection.selectedIds} minutes={minutes} trace={params.trace} />
+    </Suspense>
+  </>;
+}
+
+async function ObservationList({ view, sources, selectedIds, minutes, trace }: {
+  view: ProjectView; sources: AlertSource[]; selectedIds: string[]; minutes: number; trace?: string;
+}) {
+  const observations = await readProjectObservations(sources, view, minutes);
+  return <div className="project-observations">
+    {observations.map(observation => {
+      const source = observation.source;
+      function sourceHref() {
+        if (source.kind === "cloud-run") return cloudRunMonitorHref(source.target.id);
+        const url = new URL(views[view].path, source.dashboard);
+        if (view === "traces" || view === "correlation") url.searchParams.set("minutes", String(minutes));
+        if (view === "traces" && trace && /^[0-9a-f]{32}$/i.test(trace)) url.searchParams.set("trace", trace);
+        return url.href;
+      }
+      return <section key={source.id} className="project-observation" aria-labelledby={`project-source-${source.id}`}>
+        <div className="panel-title project-observation-title">
+          <div>
+            <h2 id={`project-source-${source.id}`}>{source.label}</h2>
+            <p>{source.kind === "archive" ? "Lab · OpenTelemetry" : `${source.target.project} · ${source.target.service}`}</p>
+          </div>
+          <Link href={sourceHref()} prefetch={false}>
+            {source.kind === "archive" ? `Open Lab ${views[view].title.toLowerCase()}` : "Open request details"}
+          </Link>
+        </div>
+        {observation.kind === "archive"
+          ? <LabObservationPanel observation={observation} view={view} minutes={minutes} selectedIds={selectedIds} trace={trace} />
+          : <CloudRunObservationPanel observation={observation} view={view} />}
+      </section>;
+    })}
+  </div>;
+}
+
+function LabObservationPanel({ observation, view, minutes, selectedIds, trace: traceId }: {
+  observation: LabObservation; view: ProjectView; minutes: number; selectedIds: string[]; trace?: string;
+}) {
+  const { source, archive, spans } = observation;
+  if (view === "incidents") {
+    if (!archive?.available) return <p role="status">The Lab investigation archive is unavailable.</p>;
+    return <>
+      <CountMix inline title="Saved investigations" description="Lab investigations in the latest archive sample." entries={[
+        { label: "Saved investigations", count: archive.alerts.length, tone: "info" },
+      ]} />
+      {archive.alerts.length ? <ul className="list project-observation-list">{archive.alerts.map(alert => (
+        <li className="alert-card" key={alert.id}>
+          <div><strong>{alert.service}</strong><p>{alert.detail} · {formatCentralDateTime(alert.at)}</p></div>
+          <Link href={alert.href} prefetch={false}>Review saved evidence</Link>
+        </li>
+      ))}</ul> : <p className="muted">No saved Lab investigations in this sample.</p>}
+      <Link className="text-link" href={new URL("/incidents/history", source.dashboard).href} prefetch={false}>Open Lab incident history</Link>
+    </>;
+  }
+
+  if (spans?.status !== "available") {
+    return <p role="status">{spans?.status === "not_configured" ? "Lab span access has not been configured for this dashboard." : "The Lab span feed is unavailable."}
+      {archive?.available && ` ${archive.alerts.length} saved investigations are still available.`}</p>;
+  }
+  const traces = buildTraceSummaries(spans.records);
+  const failures = traces.filter(trace => trace.errorCount > 0);
+  if (view === "overview") {
+    const serviceCount = new Set(spans.records.map(record => record.service_name)).size;
+    return <>
+      <div className="project-observation-metrics">
+        <div><span>Services in trace sample</span><strong>{serviceCount}</strong></div>
+        <div><span>Sampled traces</span><strong>{traces.length}</strong></div>
+        <div><span>Traces with errors</span><strong>{failures.length}</strong></div>
+        <div><span>Saved investigations</span><strong>{archive?.available ? archive.alerts.length : "Unavailable"}</strong></div>
+      </div>
+      <TimeVolume id="lab-trace-activity" title="Lab trace activity" unit="traces" bucketMinutes={Math.ceil(minutes / 12)}
+        points={traces.map(trace => ({ at: trace.startedAt, failed: trace.errorCount > 0 }))}
+        failedLabel="Traces with errors" neutralLabel="Other traces"
+        link={{ href: viewHref("traces", ["lab"], { minutes }), label: "View traces" }} />
+    </>;
+  }
+
+  if (view === "correlation") {
+    return <div className="project-failed-paths">
+      <h3>Observed failed paths</h3>
+      {failures.length ? <>
+        <p className="muted">Arrows show recorded parent and child spans. Open Lab correlation to review supporting evidence and RCA.</p>
+        <ul className="list project-observation-list">
+          {failures.slice(0, 8).map(trace => <FailedPath key={trace.traceId} trace={trace} minutes={minutes} selectedIds={selectedIds} />)}
+        </ul>
+      </> : <p className="muted">No failed Lab traces in this sample.</p>}
+    </div>;
+  }
+
+  const selected = traces.find(trace => trace.traceId === traceId) ?? traces[0];
+  if (!selected) return <p className="muted">No Lab traces in this time window.</p>;
+  return <>
+    <CountMix inline title="Lab trace outcomes" description="Sampled traces in the selected window." entries={[
+      { label: "With errors", count: failures.length, tone: "danger" },
+      { label: "Other traces", count: traces.length - failures.length, tone: "neutral" },
+    ]} />
+    <div className="trace-layout project-trace-layout">
+      <div className="trace-list" aria-label="Recent Lab traces">
+        {traces.map(trace => <Link key={trace.traceId} href={viewHref("traces", selectedIds, { minutes, trace: trace.traceId })}
+          className={`trace-link ${trace.traceId === selected.traceId ? "selected" : ""}`}
+          aria-current={trace.traceId === selected.traceId ? "page" : undefined} prefetch={false}>
+          <div><strong>{trace.root?.service_name ?? "Lab trace"}</strong><p>{trace.spans.length} spans · {trace.errorCount} errors</p>
+            <small>{trace.traceId}</small></div>
+          <strong>{formatDuration(trace.durationMs)}</strong>
+        </Link>)}
+      </div>
+      <TraceWaterfall trace={selected} />
+    </div>
+  </>;
+}
+
+function FailedPath({ trace, minutes, selectedIds }: { trace: TraceSummary; minutes: number; selectedIds: string[] }) {
+  const byId = new Map(trace.spans.map(span => [span.span_id, span]));
+  const edges = new Map<string, { parent: string; child: string }>();
+  for (const span of trace.spans) {
+    const parent = span.parent_span_id ? byId.get(span.parent_span_id) : undefined;
+    if (!parent || parent.service_name === span.service_name) continue;
+    edges.set(JSON.stringify([parent.service_name, span.service_name]), { parent: parent.service_name, child: span.service_name });
+  }
+  return <li className="alert-card">
+    <div>
+      {[...edges].slice(0, 4).map(([id, edge]) => <div className="project-path" key={id}>
+        <span>{edge.parent}</span><span aria-hidden="true">→</span><span>{edge.child}</span>
+      </div>)}
+      {edges.size === 0 && <strong>{trace.root?.service_name ?? "Lab trace"}</strong>}
+      <p>{trace.errorCount} failed {trace.errorCount === 1 ? "span" : "spans"} · {formatCentralDateTime(trace.startedAt)}</p>
+    </div>
+    <Link href={viewHref("traces", selectedIds, { minutes, trace: trace.traceId })} prefetch={false}>Open trace</Link>
+  </li>;
+}
+
+function CloudRunObservationPanel({ observation, view }: { observation: RequestObservation; view: ProjectView }) {
+  const { source, requests } = observation;
+  if (requests.status !== "available") return <p role="status">Cloud Run request data is unavailable for this service.</p>;
+  const rows = requests.requests;
+  const failures = rows.filter(request => request.status >= 500);
+  const errorLink = cloudRunMonitorHref(source.target.id) + "&errors=1";
+
+  if (view === "correlation" || view === "incidents") {
+    const revisions = new Map<string, number>();
+    for (const failure of failures) revisions.set(failure.revision, (revisions.get(failure.revision) ?? 0) + 1);
+    return <>
+      <div className="project-observation-metrics">
+        <div><span>HTTP 5xx in sample</span><strong>{failures.length}</strong></div>
+        <div><span>Revisions with errors</span><strong>{revisions.size}</strong></div>
+      </div>
+      {failures.length ? <RankedBars title="Server errors by revision"
+        description="HTTP 5xx request logs from the past 24 hours, up to 100 entries per service."
+        entries={[...revisions.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
+          .map(([label, count]) => ({ label, count, tone: "danger", href: errorLink }))} />
+        : <p className="muted">No HTTP 5xx request logs in the past 24 hours.</p>}
+      <p className="muted">{view === "incidents" ? "These are request failure signals. Saved incidents require a connected incident source." :
+        "Revision counts show where errors were observed. Dependency correlation requires application spans."}</p>
+    </>;
+  }
+
+  const durations = rows.flatMap(row => row.durationMs === null ? [] : [row.durationMs]);
+  return <>
+    {view === "traces" && <p className="muted">This connection supplies request logs. Connect application spans to see a distributed trace waterfall.</p>}
+    <div className="project-observation-metrics">
+      <div><span>Requests in sample</span><strong>{rows.length}</strong></div>
+      <div><span>HTTP 5xx in sample</span><strong>{failures.length}</strong></div>
+      <div><span>P95 latency in sample</span><strong>{durations.length ? formatDuration(percentile(durations, 95)) : "—"}</strong></div>
+    </div>
+    <TimeVolume id={`${source.id}-activity`} title="Cloud Run request activity" unit="requests" bucketMinutes={120}
+      points={rows.map(row => ({ at: row.timestamp, failed: row.status >= 500 }))}
+      failedLabel="HTTP 5xx" neutralLabel="Other responses"
+      link={{ href: cloudRunMonitorHref(source.target.id), label: "View requests" }} />
+  </>;
+}

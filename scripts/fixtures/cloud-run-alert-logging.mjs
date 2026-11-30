@@ -15,7 +15,7 @@ globalThis.fetch = async (input, options) => {
   const request = new Request(input, options);
   assert.equal(request.headers.get("authorization"), "Bearer cloud-run-fixture-token");
   const query = await request.json();
-  assert.match(query.filter, /httpRequest\.status >= 500 AND httpRequest\.status <= 599/);
+
   const service = query.filter.match(/resource\.labels\.service_name="([^"]+)"/)?.[1];
   const project = projects.get(service);
   assert.ok(project);

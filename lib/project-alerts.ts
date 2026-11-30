@@ -97,7 +97,10 @@ export function selectAlertProjects(projects: AlertProject[], filter?: string | 
   return { projects: matches, selectedIds: matches.map(project => project.id) };
 }
 
-async function readArchive(source: ArchiveSource): Promise<Result> {
+export async function readProjectArchive(source: ArchiveSource): Promise<
+  | { source: ArchiveSource; available: true; alerts: Alert[]; limited: boolean }
+  | { source: ArchiveSource; available: false }
+> {
   try {
     const idToken = await getReadApiIdentityToken(source.audience);
     if (!idToken) return { source, available: false };
@@ -133,7 +136,7 @@ async function readArchive(source: ArchiveSource): Promise<Result> {
 }
 
 async function readSource(source: AlertSource): Promise<Result> {
-  if (source.kind === "archive") return readArchive(source);
+  if (source.kind === "archive") return readProjectArchive(source);
   const result = await readCloudRunRequests(source.target, { errorsOnly: true });
   if (result.status !== "available") return { source, available: false };
   return {
