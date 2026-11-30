@@ -2,25 +2,22 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
-import { readProjectAlerts, type AlertSource } from "@/lib/project-alerts";
+import { ProjectPicker } from "@/components/ProjectPicker";
+import { groupAlertProjects, readProjectAlerts, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
 import { formatCentralDateTime } from "@/lib/time";
 
 export function ProjectAlerts({ sources, project }: { sources: AlertSource[]; project?: string | string[] }) {
-  if (Array.isArray(project)) notFound();
-  const selected = project === undefined ? sources : sources.filter(source => source.id === project);
-  if (!selected.length) notFound();
-
+  const projects = groupAlertProjects(sources);
+  const selection = selectAlertProjects(projects, project);
+  if (!selection) notFound();
   return <>
-    <PageHeader eyebrow="INCIDENT RESPONSE" title="Alerts" description="Review recent alerts across connected projects." />
-    <nav className="project-filters" aria-label="Project filter">
-      <Link href="/alerts" prefetch={false} aria-current={project === undefined ? "page" : undefined}>All projects</Link>
-      {sources.map(source => (
-        <Link key={source.id} href={`/alerts?project=${source.id}`} prefetch={false}
-          aria-current={project === source.id ? "page" : undefined}>{source.label}</Link>
-      ))}
-    </nav>
-    <Suspense key={project ?? "all"} fallback={<p role="status">Loading alerts…</p>}>
-      <ProjectAlertList sources={selected} />
+    <PageHeader eyebrow="INCIDENT RESPONSE" title="Alerts" description="Review recent alerts across connected projects.">
+      <ProjectPicker key={selection.selectedIds.join(",")}
+        options={projects.map(({ id, label, description, searchText }) => ({ id, label, description, searchText }))}
+        selectedIds={selection.selectedIds} />
+    </PageHeader>
+    <Suspense key={selection.selectedIds.join(",")} fallback={<p role="status">Loading alerts…</p>}>
+      <ProjectAlertList sources={selection.projects.flatMap(project => project.sources)} />
     </Suspense>
   </>;
 }
@@ -49,7 +46,11 @@ async function ProjectAlertList({ sources }: { sources: AlertSource[] }) {
             <span className={`pill ${alert.source.kind === "archive" ? "info" : "critical"}`}>{alert.badge}</span>
             <div>
               <strong>{alert.service}</strong>
-              <p>{alert.source.label} · {alert.detail} · <time dateTime={alert.at}>{formatCentralDateTime(alert.at)}</time></p>
+              <p>
+                {alert.source.label}
+                {alert.source.kind === "cloud-run" && ` · ${alert.source.target.project}`}
+                {" · "}{alert.detail}{" · "}<time dateTime={alert.at}>{formatCentralDateTime(alert.at)}</time>
+              </p>
             </div>
             <Link href={alert.href} prefetch={false}>{alert.source.kind === "archive" ? "Review evidence" : "View request errors"}</Link>
           </li>

@@ -231,11 +231,14 @@ test("disposable browser completes a linked incident and retains its resolution 
         SIGNALDECK_ALERT_FEED_KEY: alertFeedKey,
         SIGNALDECK_ALERT_FEED_WORKSPACE: "default", SIGNALDECK_ALERT_FEED_DASHBOARD_URL: app.origin,
         SIGNALDECK_CLOUD_RUN_MONITOR_WORKSPACE: "spacical-production",
-        SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([{
-          id: "spacical-interiors", app: "Spacical Interiors", project: "fixture-project",
-          region: "us-central1", service: "spacical-interiors",
-          logView: "projects/fixture-project/locations/global/buckets/requests/views/production",
-        }]),
+        SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([
+          { service: "spacical-interiors", app: "Spacical Interiors", project: "fixture-project" },
+          { service: "spacical-admin", app: "Spacical Interiors", project: "fixture-project" },
+          { service: "status-portal", app: "Status Portal", project: "status-project" },
+        ].map(({ service, app, project }) => ({
+          id: service, app, project, region: "us-central1", service,
+          logView: `projects/${project}/locations/global/buckets/requests/views/${service}`,
+        }))),
       },
     });
     const browser = await chromium.launch();
@@ -245,30 +248,71 @@ test("disposable browser completes a linked incident and retains its resolution 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(production.origin + "/");
       await page.getByRole("link", { name: "View project alerts" }).click();
-      const filter = page.getByRole("navigation", { name: "Project filter" });
+      const picker = page.getByRole("button", { name: /^Filter projects,/ });
+      const filter = page.getByRole("form", { name: "Project filter" });
       const alerts = page.getByRole("region", { name: "Recent alerts" });
       const labEvidence = alerts.getByRole("link", { name: "Review evidence" });
       await labEvidence.waitFor();
       assert.ok(tokenAudiences.has(reader.origin));
       await alerts.getByText("HTTP 503", { exact: true }).waitFor();
+      await alerts.getByText("HTTP 504", { exact: true }).waitFor();
+      await alerts.getByText("HTTP 500", { exact: true }).waitFor();
       assert.equal(await labEvidence.getAttribute("href"), app.origin + "/investigations/" + archive.id);
       assert.equal(await alerts.getByText(/HTTP (200|502)/).count(), 0);
-      assert.equal(await filter.getByRole("link", { name: "All projects" }).getAttribute("aria-current"), "page");
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      assert.equal(await picker.getAttribute("aria-label"), "Filter projects, All projects");
       const readsFromAll = alertFeedReads;
-      await filter.getByRole("link", { name: "Spacical Interiors" }).click();
-      await page.waitForURL(/project=cloud-run-spacical-interiors/);
+
+      await picker.click();
+      const search = filter.getByRole("searchbox", { name: "Search projects" });
+      const spacical = filter.getByRole("checkbox", { name: /Spacical Interiors/ });
+      await search.waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      assert.equal(await filter.getByRole("checkbox").count(), 3);
+      await search.fill("spacical-admin");
+      assert.equal(await filter.getByRole("checkbox").count(), 1);
+      await spacical.check();
+      await search.press("Escape");
+      assert.equal(await picker.getAttribute("aria-expanded"), "false");
+      assert.ok(await picker.evaluate(element => document.activeElement === element));
+      assert.equal(new URL(page.url()).search, "");
+
+      await picker.click();
+      await search.fill("fixture-project");
+      assert.equal(await spacical.isChecked(), false);
+      await spacical.check();
+      await filter.getByRole("button", { name: "Apply" }).click();
+      await page.waitForURL(/project=gcp-fixture-project/);
       await alerts.getByText("HTTP 503", { exact: true }).waitFor();
+      await alerts.getByText("HTTP 504", { exact: true }).waitFor();
+      assert.equal(await alerts.getByText("HTTP 500", { exact: true }).count(), 0);
       assert.equal(alertFeedReads, readsFromAll);
       assert.equal(await labEvidence.count(), 0);
-      await alerts.getByRole("link", { name: "View request errors" }).click();
+
+      await picker.click();
+      await search.fill("GKE lab");
+      await filter.getByRole("checkbox", { name: /SignalDeck Lab/ }).check();
+      await filter.getByRole("button", { name: "Apply" }).click();
+      await page.waitForURL(url => url.searchParams.getAll("project").length === 2);
+      assert.deepEqual(new URL(page.url()).searchParams.getAll("project"), ["lab", "gcp-fixture-project"]);
+      await labEvidence.waitFor();
+      await alerts.getByText("HTTP 503", { exact: true }).waitFor();
+      await alerts.getByText("HTTP 504", { exact: true }).waitFor();
+      assert.equal(await alerts.getByText("HTTP 500", { exact: true }).count(), 0);
+      assert.equal(await picker.getAttribute("aria-label"), "Filter projects, 2 projects");
+
+      await picker.click();
+      await filter.getByRole("button", { name: "All projects" }).click();
+      await filter.getByRole("button", { name: "Apply" }).click();
+      await page.waitForURL(url => url.pathname === "/alerts" && !url.search);
+      await alerts.getByText("HTTP 500", { exact: true }).waitFor();
+
+      await page.goto(production.origin + "/alerts?project=cloud-run-spacical-interiors");
+      await alerts.getByText("HTTP 504", { exact: true }).waitFor();
+      assert.equal(await picker.getAttribute("aria-label"), "Filter projects, Spacical Interiors");
+      await alerts.getByRole("listitem").filter({ hasText: "HTTP 503" }).getByRole("link", { name: "View request errors" }).click();
       await page.getByRole("heading", { name: "Recent server errors" }).waitFor();
       assert.match(page.url(), /errors=1/);
-      await page.goBack();
-      await filter.getByRole("link", { name: "SignalDeck Lab" }).click();
-      await page.waitForURL(/project=lab/);
-      await labEvidence.waitFor();
-      assert.equal(await alerts.getByText("HTTP 503", { exact: true }).count(), 0);
+
       const unknown = await page.goto(production.origin + "/alerts?project=unknown");
       assert.equal(unknown.status(), 404);
       assert.equal((await page.goto(production.origin + "/alerts?project=lab&project=unknown")).status(), 404);
