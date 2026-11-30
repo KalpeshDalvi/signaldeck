@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
 import { TimeVolume } from "@/components/TelemetryVisuals";
 import { formatDuration, formatRate, summarizeOverview } from "@/lib/analytics";
+import { alertSources } from "@/lib/project-alerts";
 import { readTelemetry, type TelemetryRecord } from "@/lib/telemetry";
 import { formatCentralTime } from "@/lib/time";
 import "./overview.css";
@@ -21,6 +22,7 @@ function isError(record: TelemetryRecord) {
 }
 
 export default async function Home() {
+  const projectAlerts = alertSources().length > 0;
   const records = await readTelemetry(500);
   const summary = summarizeOverview(records);
   const traces = records.filter(record => record.signal_type === "trace");
@@ -38,7 +40,9 @@ export default async function Home() {
   return <div className="overview">
     <PageHeader eyebrow="WORKSPACE" title="Overview" description="See what’s running, what’s failing, and where to investigate.">
       {newest > 0 && <span className="overview-recency">Latest signal <time dateTime={new Date(newest).toISOString()}>{formatCentralTime(newest)}</time></span>}
-      <Link className="button primary" href="/connect"><span aria-hidden="true">＋</span> Add environment</Link>
+      {projectAlerts
+        ? <Link className="button primary" href="/alerts" prefetch={false}>View project alerts</Link>
+        : <Link className="button primary" href="/connect"><span aria-hidden="true">＋</span> Add environment</Link>}
     </PageHeader>
 
     <section className="overview-metrics" aria-label="Telemetry summary">

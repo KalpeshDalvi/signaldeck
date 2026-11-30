@@ -2,15 +2,21 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
 import { RankedBars } from "@/components/TelemetryVisuals";
+import { alertSources } from "@/lib/project-alerts";
 import { readTelemetry } from "@/lib/telemetry";
 import { formatCentralDateTime } from "@/lib/time";
 import { IncidentAlerts } from "./IncidentAlerts";
+import { ProjectAlerts } from "./ProjectAlerts";
 import "./alerts.css";
 
 export const dynamic = "force-dynamic";
 
-export default async function Alerts({ searchParams }: { searchParams: Promise<{ ack?: string }> }) {
-  const { ack } = await searchParams;
+export default async function Alerts({ searchParams }: {
+  searchParams: Promise<{ ack?: string; project?: string | string[] }>;
+}) {
+  const { ack, project } = await searchParams;
+  const sources = alertSources();
+  if (sources.length) return <ProjectAlerts sources={sources} project={project} />;
   return <>
     <PageHeader eyebrow="INCIDENT RESPONSE" title="Alerts" description="Review and acknowledge archived failures." />
     <section className="panel incident-alerts" id="incident-alerts" aria-labelledby="incident-alerts-title">

@@ -7,6 +7,8 @@ for (const name of required) if (!process.env[name]) throw new Error(`Missing ${
 const port = Number(process.env.PORT || 8080);
 const workspace = process.env.SIGNALDECK_WORKSPACE_ID;
 const key = process.env.SIGNALDECK_READ_KEY;
+const alertFeedKey = process.env.SIGNALDECK_ALERT_FEED_KEY;
+if (alertFeedKey && alertFeedKey === key) throw new Error("Alert feed requires a distinct read key");
 const pool = new pg.Pool({
   host: process.env.PGHOST, database: process.env.PGDATABASE,
   user: process.env.PGUSER, password: process.env.PGPASSWORD,
@@ -17,10 +19,10 @@ function send(res, status, value) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
   res.end(JSON.stringify(value));
 }
-function authorized(header) {
+function authorized(header, expectedKey = key) {
   if (!header?.startsWith("Bearer ")) return false;
   const actual = Buffer.from(header.slice(7));
-  const expected = Buffer.from(key);
+  const expected = Buffer.from(expectedKey);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 const columns = "id,workspace_id,signal_type,service_name,environment,severity,message,trace_id,span_id,parent_span_id,duration_ms,status_code,attributes,observed_at,created_at";
@@ -47,6 +49,18 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     if (req.method === "GET" && url.pathname === "/healthz") return send(res, 200, { status: "ok" });
+    if (url.pathname === "/v1/alert-feed") {
+      if (!alertFeedKey) return send(res, 404, { error: "not_found" });
+      if (!authorized(req.headers.authorization, alertFeedKey)) return send(res, 401, { error: "unauthorized" });
+      if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
+      const result = await pool.query(
+        `SELECT id, created_at, environment, impacted_service
+         FROM public.investigations WHERE workspace_id = $1
+         ORDER BY incident_at DESC, id DESC LIMIT 30`,
+        [workspace]
+      );
+      return send(res, 200, { workspace_id: workspace, alerts: result.rows });
+    }
     if (!authorized(req.headers.authorization)) return send(res, 401, { error: "unauthorized" });
     if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
     if (url.pathname === "/ready") { await pool.query("SELECT 1"); return send(res, 200, { status: "ready" }); }

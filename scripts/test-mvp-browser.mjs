@@ -21,6 +21,7 @@ const readerPassword = "fixture-reader";
 const ingestKey = "fixture-ingest-key";
 const networkKey = "fixture-network-key";
 const readKey = "fixture-read-key";
+const alertFeedKey = "fixture-alert-feed-key";
 
 function jsonToken() {
   const encode = input => Buffer.from(JSON.stringify(input)).toString("base64url");
@@ -137,7 +138,7 @@ test("disposable browser completes a linked incident and retains its resolution 
     });
     const reader = await start(t, {
       file: "cloud-run-read-api/server.js", port: 18800, endpoint: "/healthz",
-      env: { ...databaseEnv, PGUSER: "mvp_browser_reader", PGPASSWORD: readerPassword, SIGNALDECK_READ_KEY: readKey },
+      env: { ...databaseEnv, PGUSER: "mvp_browser_reader", PGPASSWORD: readerPassword, SIGNALDECK_READ_KEY: readKey, SIGNALDECK_ALERT_FEED_KEY: alertFeedKey },
     });
     async function postTrace(fixture) {
       const response = await fetch(ingest.origin + "/v1/traces", {
@@ -150,15 +151,30 @@ test("disposable browser completes a linked incident and retains its resolution 
 
     // Loopback metadata and gateway exercise the dashboard's two auth headers without cloud credentials.
     const token = jsonToken();
+    const tokenAudiences = new Set();
     const metadata = await serve(t, (request, response) => {
       response.setHeader("Metadata-Flavor", "Google");
-      response.end(request.url.includes("/identity") ? token : "local-fixture");
+      const { pathname, searchParams } = new URL(request.url, "http://localhost");
+      if (pathname.endsWith("/identity")) tokenAudiences.add(searchParams.get("audience"));
+      if (pathname.endsWith("/token")) {
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({ access_token: "cloud-run-fixture-token", expires_in: 3600, token_type: "Bearer" }));
+        return;
+      }
+      response.end(pathname.endsWith("/identity") ? token : "local-fixture");
     });
+    let failAlertFeed = false;
+    let alertFeedReads = 0;
     const gateway = await serve(t, async (request, response) => {
-      if (request.headers.authorization !== "Bearer " + readKey ||
+      const isAlertFeed = request.url === "/v1/alert-feed";
+      if (request.headers.authorization !== "Bearer " + (isAlertFeed ? alertFeedKey : readKey) ||
           request.headers["x-serverless-authorization"] !== "Bearer " + token) {
         response.writeHead(401).end();
         return;
+      }
+      if (isAlertFeed) {
+        alertFeedReads++;
+        if (failAlertFeed) { response.writeHead(503).end(); return; }
       }
       try {
         const target = new URL(reader.origin);
@@ -189,10 +205,79 @@ test("disposable browser completes a linked incident and retains its resolution 
       SELECT id FROM public.investigations WHERE workspace_id='default' AND impacted_service='checkout'
     `);
     assert.ok(archive);
+    const requestFeed = (path, key, method = "GET") => fetch(reader.origin + path, {
+      method, headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(5000),
+    });
+    for (const path of ["/v1/telemetry", "/v1/investigations", "/v1/investigations/" + archive.id]) {
+      assert.equal((await requestFeed(path, alertFeedKey)).status, 401);
+    }
+    assert.equal((await requestFeed("/v1/alert-feed", readKey)).status, 401);
+    assert.equal((await requestFeed("/v1/alert-feed", alertFeedKey, "POST")).status, 405);
+    const catalog = await requestFeed("/v1/alert-feed?workspace=other", alertFeedKey);
+    assert.equal(catalog.status, 200);
+    const feed = await catalog.json();
+    assert.equal(feed.workspace_id, "default");
+    assert.deepEqual(feed.alerts.map(alert => alert.id), [archive.id]);
+    assert.deepEqual(Object.keys(feed.alerts[0]).sort(), ["created_at", "environment", "id", "impacted_service"]);
+
+    const production = await start(t, {
+      file: "server.js", cwd: standalone, port: 18802, endpoint: "/api/health",
+      env: {
+        GCE_METADATA_HOST: new URL(metadata).host,
+        GCE_METADATA_IP: new URL(metadata).host,
+        NODE_OPTIONS: "--import=" + new URL("scripts/fixtures/cloud-run-alert-logging.mjs", root).href,
+        SIGNALDECK_WORKSPACE_ID: "spacical-production",
+        SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_API_AUDIENCE: reader.origin,
+        SIGNALDECK_ALERT_FEED_KEY: alertFeedKey,
+        SIGNALDECK_ALERT_FEED_WORKSPACE: "default", SIGNALDECK_ALERT_FEED_DASHBOARD_URL: app.origin,
+        SIGNALDECK_CLOUD_RUN_MONITOR_WORKSPACE: "spacical-production",
+        SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([{
+          id: "spacical-interiors", app: "Spacical Interiors", project: "fixture-project",
+          region: "us-central1", service: "spacical-interiors",
+          logView: "projects/fixture-project/locations/global/buckets/requests/views/production",
+        }]),
+      },
+    });
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage();
       page.setDefaultTimeout(10000);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(production.origin + "/");
+      await page.getByRole("link", { name: "View project alerts" }).click();
+      const filter = page.getByRole("navigation", { name: "Project filter" });
+      const alerts = page.getByRole("region", { name: "Recent alerts" });
+      const labEvidence = alerts.getByRole("link", { name: "Review evidence" });
+      await labEvidence.waitFor();
+      assert.ok(tokenAudiences.has(reader.origin));
+      await alerts.getByText("HTTP 503", { exact: true }).waitFor();
+      assert.equal(await labEvidence.getAttribute("href"), app.origin + "/investigations/" + archive.id);
+      assert.equal(await alerts.getByText(/HTTP (200|502)/).count(), 0);
+      assert.equal(await filter.getByRole("link", { name: "All projects" }).getAttribute("aria-current"), "page");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      const readsFromAll = alertFeedReads;
+      await filter.getByRole("link", { name: "Spacical Interiors" }).click();
+      await page.waitForURL(/project=cloud-run-spacical-interiors/);
+      await alerts.getByText("HTTP 503", { exact: true }).waitFor();
+      assert.equal(alertFeedReads, readsFromAll);
+      assert.equal(await labEvidence.count(), 0);
+      await alerts.getByRole("link", { name: "View request errors" }).click();
+      await page.getByRole("heading", { name: "Recent server errors" }).waitFor();
+      assert.match(page.url(), /errors=1/);
+      await page.goBack();
+      await filter.getByRole("link", { name: "SignalDeck Lab" }).click();
+      await page.waitForURL(/project=lab/);
+      await labEvidence.waitFor();
+      assert.equal(await alerts.getByText("HTTP 503", { exact: true }).count(), 0);
+      const unknown = await page.goto(production.origin + "/alerts?project=unknown");
+      assert.equal(unknown.status(), 404);
+      assert.equal((await page.goto(production.origin + "/alerts?project=lab&project=unknown")).status(), 404);
+      failAlertFeed = true;
+      await page.goto(production.origin + "/alerts");
+      await alerts.getByText("Alerts unavailable for SignalDeck Lab.").waitFor();
+      await alerts.getByText("HTTP 503", { exact: true }).waitFor();
+      failAlertFeed = false;
+      await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(app.origin + "/");
       const navigation = page.getByRole("navigation", { name: "Main navigation" });
       assert.equal(await navigation.getByRole("link", { name: "Overview" }).getAttribute("aria-current"), "page");
