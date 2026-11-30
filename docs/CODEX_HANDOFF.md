@@ -271,6 +271,12 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - The standalone browser drill passed with disposable PostgreSQL and a scoped Cloud Logging fixture. It tested the combined feed, both filters, evidence links, the server-error drilldown, phone-width layout, and partial source failure. The feed rejects its credential on full data routes and preserves the Lab's workspace boundary.
 - Shared runtime changes, merge, and promotion require explicit approval. Recheck the IAP audience, existing roles, and live revisions. Stage both services with the dedicated alert credential and service-scoped Cloud Run IAM, then verify the existing Lab client and the production view. See [project alert release requirements](product-architecture-and-release.md#project-alerts).
 
+### Searchable project picker candidate · November 30, 2026 Central
+
+- The production Alerts candidate replaces individual project buttons with a searchable picker. It supports one or several configured projects and retains the selected IDs in the Alerts URL. Existing single-service links resolve to their containing project.
+- The dashboard groups Cloud Run services by GCP project while preserving the Lab archive as a separate scope. Each Cloud Run alert identifies the source application and GCP project. The picker selects from sources the deployment has configured.
+- The local production build and disposable Chromium drill passed, including project grouping, search by service and project ID, multi-select, reset, mobile width, keyboard Escape, unknown-project rejection, and the server-error drilldown. Merge and dashboard rollout await explicit approval.
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

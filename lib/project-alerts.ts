@@ -42,6 +42,61 @@ export function alertSources(): AlertSource[] {
   return [{ id: "lab", label: "SignalDeck Lab", kind: "archive", api, audience: audience.origin, workspace, dashboard }, ...targets];
 }
 
+export type AlertProject = {
+  id: string;
+  label: string;
+  description: string;
+  searchText: string;
+  sources: AlertSource[];
+};
+
+export function groupAlertProjects(sources: AlertSource[]): AlertProject[] {
+  const groups = new Map<string, AlertSource[]>();
+  for (const source of sources) {
+    const id = source.kind === "archive" ? source.id : `gcp-${source.target.project}`;
+    const group = groups.get(id);
+    if (group) group.push(source);
+    else groups.set(id, [source]);
+  }
+
+  return Array.from(groups, ([id, members]) => {
+    const first = members[0];
+    if (first.kind === "archive") {
+      return { id, label: first.label, description: "Lab workspace", searchText: "GKE lab", sources: members };
+    }
+    const apps = new Set(members.map(member => member.label));
+    const project = first.target.project;
+    const services = members.flatMap(member => member.kind === "cloud-run" ? [member.target.service] : []);
+    return {
+      id,
+      label: apps.size === 1 ? first.label : project,
+      description: `${project} · ${services.length} ${services.length === 1 ? "service" : "services"}`,
+      searchText: ["Google Cloud", ...apps, ...services].join(" "),
+      sources: members,
+    };
+  });
+}
+
+export function selectAlertProjects(projects: AlertProject[], filter?: string | string[]) {
+  if (filter === undefined) return { projects, selectedIds: [] };
+  const ids = new Map<string, string>();
+  for (const project of projects) {
+    ids.set(project.id, project.id);
+    // Existing links selected a source. Resolve those links to its current project.
+    for (const source of project.sources) ids.set(source.id, project.id);
+  }
+  const requested = Array.isArray(filter) ? filter : [filter];
+  if (!requested.length) return null;
+  const selected = new Set<string>();
+  for (const id of requested) {
+    const match = ids.get(id);
+    if (!match) return null;
+    selected.add(match);
+  }
+  const matches = projects.filter(project => selected.has(project.id));
+  return { projects: matches, selectedIds: matches.map(project => project.id) };
+}
+
 async function readArchive(source: ArchiveSource): Promise<Result> {
   try {
     const idToken = await getReadApiIdentityToken(source.audience);
