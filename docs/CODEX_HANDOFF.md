@@ -1,6 +1,6 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
-**Latest verified checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
+**Latest verified checkpoint:** November 30, 2026 Central. The redesigned dashboard serves 100% of production traffic on `signaldeck-dashboard-interface-v1`. Signed-in verification passed across ten routes, including a resolved incident and its preserved recovery evidence. See the dashboard redesign release below for validation and rollback. Reverify live state before changing infrastructure.
 
 ## 1. End goal and scope
 
@@ -264,6 +264,12 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - On a disposable 100,000-row fixture, the ordered 1,000-row selection used a sequential scan and sort before the new index. After indexing it used an index scan. Measured selection time was 16.0 ms before and 0.59 ms after. Compare the live plan before an approved rollout.
 - Before an approved cleanup test, verify the account, database, backup, eligible scope and index validity. Apply 008 outside a transaction and check `pg_index.indisvalid` before using 009. Start with one small batch in the approved workspace and compare retained archive and lifecycle records. Record each batch result separately. Pause further batches or a future schedule if checks fail. Reversibility for deleted raw rows depends on database backups.
 - The staged candidate still has zero canonical traffic. Signed-in reads displayed the resolved incident and both evidence links. Existing IAP settings contain zero allowlisted programmatic clients, and no authenticated browser automation is available for the hosted write check. An authorized responder can add one test note to the [staged drill incident](https://mvp-drill---signaldeck-dashboard-4xugrlc6la-uc.a.run.app/incidents/681f3e1d-12fe-42c4-8f9c-c081980f95e4), refresh, and confirm the note appears once while the record stays resolved. Record the evidence and obtain separate approval for traffic promotion. The canonical rollback target is `signaldeck-dashboard-pilot-alerts-v1`.
+
+### Dashboard redesign release · November 30, 2026 Central
+
+- The navigation, telemetry visuals and incident interface refresh merged through [PR #23](https://github.com/KalpeshDalvi/signaldeck/pull/23) as `5a89519`. All four [product validation jobs](https://github.com/KalpeshDalvi/signaldeck/actions/runs/46507495571) passed on that commit.
+- [Cloud Build](https://console.cloud.google.com/cloud-build/builds;region=us-central1/ae0cfd64-3bcb-447b-92f0-aa444ded353b?project=signaldeck-lab-kd) produced the digest-pinned image for `signaldeck-dashboard-interface-v1`. Signed-in browser checks passed on ten routes at zero traffic and again after assigning 100% of canonical traffic. The resolved incident and archive retained both links, the original evidence and the recorded recovery. IAP, service IAM and runtime settings matched the baseline. The first post-cutover log check recorded successful requests and zero matching errors or HTTP 5xx.
+- The temporary preview tag was removed. Traffic rollback target is `signaldeck-dashboard-mvp-drill-v1`. The current workspace has no Cloud Run request targets configured. Hosted target setup, live GKE egress evidence collection, and external paging remain separate rollout items. Client acceptance of the redesign is pending. [Issue #7 release record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7291243921)
 
 ## 6. Acceptance criteria and work after the immediate blocker
 
