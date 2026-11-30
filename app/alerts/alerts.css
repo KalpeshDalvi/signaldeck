@@ -24,3 +24,38 @@
   color: var(--text);
   background: var(--panel2);
 }
+
+.project-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.project-filters a {
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.project-filters a:hover,
+.project-filters a[aria-current="page"] {
+  background: var(--panel2);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.project-filters a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.project-alert-unavailable {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--warn);
+}
