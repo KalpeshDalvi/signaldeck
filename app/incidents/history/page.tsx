@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
+import { CountMix } from "@/components/TelemetryVisuals";
 import { INCIDENT_HISTORY_LIMIT, listIncidentHistory } from "@/lib/incidents";
 import { formatCentralDateTime } from "@/lib/time";
 import "../incidents.css";
@@ -14,6 +15,14 @@ export default async function IncidentHistoryPage() {
       description={`Latest ${INCIDENT_HISTORY_LIMIT} incident records by last update`}>
       <Link className="incident-archive-view-all" href="/incidents">Current incidents</Link>
     </PageHeader>
+    {incidents?.length ? <div className="visual-spacing">
+      <CountMix title="Response stages" description="Lifecycle status of the incident records below" entries={[
+        { label: "Detected", count: incidents.filter(incident => incident.status === "detected").length, tone: "warning" },
+        { label: "Investigating", count: incidents.filter(incident => incident.status === "investigating").length, tone: "info" },
+        { label: "Mitigated", count: incidents.filter(incident => incident.status === "mitigated").length, tone: "violet" },
+        { label: "Resolved", count: incidents.filter(incident => incident.status === "resolved").length, tone: "healthy" },
+      ]} />
+    </div> : null}
     <section className="panel" aria-label="Incident records">
       {!incidents ? <p role="alert">Incident history is currently unavailable.</p> :
         incidents.length === 0 ? <p>No incidents have been recorded yet.</p> :

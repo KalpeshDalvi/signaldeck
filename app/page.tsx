@@ -1,68 +1,133 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
+import { TimeVolume } from "@/components/TelemetryVisuals";
 import { formatDuration, formatRate, summarizeOverview } from "@/lib/analytics";
-import { readTelemetry } from "@/lib/telemetry";
+import { readTelemetry, type TelemetryRecord } from "@/lib/telemetry";
+import { formatCentralTime } from "@/lib/time";
+import "./overview.css";
 
 export const dynamic = "force-dynamic";
 
-function StatusPill({ status }: { status: string }) {
-  return <span className={`pill ${status.toLowerCase()}`}>{status}</span>;
+const signalTypes = [
+  ["trace", "Trace spans"],
+  ["log", "Application logs"],
+  ["metric", "Metrics"],
+  ["k8s_event", "Kubernetes events"],
+  ["deployment", "Deployments"],
+] as const;
+
+function isError(record: TelemetryRecord) {
+  return (record.status_code ?? 0) >= 500 || record.severity?.toUpperCase() === "ERROR";
 }
 
 export default async function Home() {
   const records = await readTelemetry(500);
   const summary = summarizeOverview(records);
-  const recentEvents = records
-    .filter((record) => record.severity?.toUpperCase() === "ERROR" || record.signal_type === "k8s_event")
+  const traces = records.filter(record => record.signal_type === "trace");
+  const recentSignals = records
+    .filter(record => isError(record) || record.signal_type === "k8s_event")
     .slice(0, 4);
+  const newest = records.reduce((latest, record) => {
+    const time = Date.parse(record.observed_at);
+    return Number.isFinite(time) && time > latest ? time : latest;
+  }, 0);
+  const sourceCounts = signalTypes.map(([type, label]) => ({
+    type, label, count: records.filter(record => record.signal_type === type).length,
+  }));
 
-  return <>
-    <PageHeader eyebrow="LIVE TELEMETRY" title="Overview" description="Golden signals calculated from ingested traces, logs, metrics, and Kubernetes events.">
-      <button>Last 30 minutes</button><Link className="button primary" href="/connect">Add environment</Link>
+  return <div className="overview">
+    <PageHeader eyebrow="WORKSPACE" title="Overview" description="See what’s running, what’s failing, and where to investigate.">
+      {newest > 0 && <span className="overview-recency">Latest signal <time dateTime={new Date(newest).toISOString()}>{formatCentralTime(newest)}</time></span>}
+      <Link className="button primary" href="/connect"><span aria-hidden="true">＋</span> Add environment</Link>
     </PageHeader>
 
-    <div className="metrics">
-      <article><span>Services</span><strong>{summary.serviceCount}</strong><small>{summary.healthyCount} healthy</small></article>
-      <article><span>Request rate</span><strong>{formatRate(summary.requestRate)}</strong><small>per minute</small></article>
-      <article><span>Error rate</span><strong>{summary.errorRate.toFixed(1)}%</strong><small className={summary.errorRate >= 2 ? "bad" : ""}>{summary.errorRate >= 2 ? "Needs attention" : "Within threshold"}</small></article>
-      <article><span>P95 latency</span><strong>{formatDuration(summary.p95)}</strong><small className={summary.p95 >= 750 ? "bad" : ""}>{summary.p95 >= 750 ? "Above target" : "Within target"}</small></article>
-      <article><span>Active alerts</span><strong>{summary.activeAlerts}</strong><small>{summary.criticalAlerts} critical</small></article>
-    </div>
+    <section className="overview-metrics" aria-label="Telemetry summary">
+      <article><span>Services observed</span><strong>{summary.serviceCount}</strong><small>{summary.healthyCount} healthy in sample</small></article>
+      <article><span>Span rate</span><strong>{traces.length ? formatRate(summary.requestRate) : "—"}</strong><small>per minute in sample</small></article>
+      <article><span>Span error rate</span><strong className={summary.errorRate >= 2 ? "bad-text" : undefined}>{traces.length ? `${summary.errorRate.toFixed(1)}%` : "—"}</strong><small>{traces.length ? "From returned spans" : "Awaiting trace data"}</small></article>
+      <article><span>P95 span latency</span><strong>{summary.p95 ? formatDuration(summary.p95) : "—"}</strong><small>{summary.p95 ? "95th percentile" : "Awaiting duration data"}</small></article>
+      <article><span>Services to review</span><strong className={summary.criticalAlerts ? "bad-text" : undefined}>{summary.activeAlerts}</strong><small>{summary.criticalAlerts} critical in sample</small></article>
+    </section>
 
-    {!records.length && <article className="panel empty-state"><h2>No telemetry received yet</h2><p>POST a trace to <code>/api/telemetry</code> or connect an OpenTelemetry Collector. The dashboard will populate automatically.</p><Link className="button primary" href="/connect">View connection setup</Link></article>}
-
-    <div className="grid">
-      <article className="panel services">
-        <div className="panel-title"><div><h2>Service health</h2><p>Calculated from real trace volume, errors, and latency</p></div><Link className="button" href="/services">View all</Link></div>
-        <div className="table"><div className="row heading"><span>Service</span><span>Status</span><span>Requests</span><span>Error rate</span><span>P95</span></div>
-          {summary.services.slice(0, 5).map((service) => <Link className="row row-link" href={`/services?service=${service.name}`} key={`${service.environment}-${service.name}`}><strong>{service.name}</strong><StatusPill status={service.status}/><span>{formatRate(service.requestRate)}/min</span><span>{service.errorRate.toFixed(1)}%</span><span>{formatDuration(service.p95)}</span></Link>)}
+    {!records.length && (
+      <section className="panel overview-empty" aria-labelledby="overview-empty-title">
+        <div>
+          <h2 id="overview-empty-title">Waiting for telemetry</h2>
+          <p>Connect an OpenTelemetry collector to see service health and incident signals.</p>
         </div>
+        <Link className="button" href="/connect">View connection setup</Link>
+      </section>
+    )}
+
+    <div className="overview-grid">
+      <TimeVolume id="trace-activity-title" title="Trace activity" unit="spans" failedLabel="Failed spans" neutralLabel="Other spans"
+        points={traces.map(trace => ({ at: trace.observed_at, failed: isError(trace) }))}
+        link={{ href: "/traces", label: "View traces" }} />
+
+      <article className="panel" aria-labelledby="recent-signals-title">
+        <div className="panel-title">
+          <div><h2 id="recent-signals-title">Recent signals</h2><p>Errors and Kubernetes events</p></div>
+          <Link className="overview-panel-link" href="/incidents">Incidents <span aria-hidden="true">↗</span></Link>
+        </div>
+        {recentSignals.length ? <ul className="overview-events">
+          {recentSignals.map((event, index) => (
+            <li key={event.id ?? `${event.observed_at}-${index}`}>
+              <span className={`overview-event-mark ${isError(event) ? "overview-event-error" : ""}`} aria-hidden="true">{isError(event) ? "!" : "◇"}</span>
+              <div>
+                <strong>{event.message}</strong>
+                <small>{event.service_name} · {event.environment}</small>
+              </div>
+              <time dateTime={event.observed_at}>{formatCentralTime(event.observed_at)}</time>
+            </li>
+          ))}
+        </ul> : <p className="overview-no-data">No error or Kubernetes signals in the current sample.</p>}
       </article>
 
-      <article className="panel cluster">
-        <div className="panel-title"><div><h2>GKE collector</h2><p>{records.length ? "Telemetry endpoint receiving data" : "Waiting for collector connection"}</p></div><StatusPill status={records.length ? "Healthy" : "Degraded"} /></div>
-        <div className="cluster-stat"><span>Records buffered</span><strong>{records.length}</strong></div>
-        <div className="cluster-stat"><span>Trace records</span><strong>{records.filter((record) => record.signal_type === "trace").length}</strong></div>
-        <div className="cluster-stat"><span>Log records</span><strong>{records.filter((record) => record.signal_type === "log").length}</strong></div>
-        <div className="cluster-stat"><span>Kubernetes events</span><strong>{records.filter((record) => record.signal_type === "k8s_event").length}</strong></div>
-        <Link className="text-link" href="/kubernetes">Open Kubernetes explorer →</Link>
+      <article className="panel" aria-labelledby="service-health-title">
+        <div className="panel-title">
+          <div><h2 id="service-health-title">Service health</h2><p>Ranked by error rate and latency</p></div>
+          <Link className="overview-panel-link" href="/services">All services <span aria-hidden="true">↗</span></Link>
+        </div>
+        {summary.services.length ? (
+          <div className="overview-table-wrap">
+            <table className="overview-table">
+              <thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Spans/min</th><th scope="col">Errors</th><th scope="col">P95</th></tr></thead>
+              <tbody>{summary.services.slice(0, 5).map(service => (
+                <tr key={`${service.environment}-${service.name}`}>
+                  <th scope="row">
+                    <Link href={`/services/${encodeURIComponent(service.name)}?environment=${encodeURIComponent(service.environment)}`}>{service.name}</Link>
+                    <small>{service.environment}</small>
+                  </th>
+                  <td><span className={`pill ${service.status.toLowerCase()}`}>{service.status}</span></td>
+                  <td>{formatRate(service.requestRate)}</td>
+                  <td>{service.errorRate.toFixed(1)}%</td>
+                  <td>{service.p95 ? formatDuration(service.p95) : "—"}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <p className="overview-no-data">Services appear when this workspace receives their traces.</p>}
       </article>
 
-      <article className="panel activity">
-        <div className="panel-title"><div><h2>Incident activity</h2><p>Latest errors and Kubernetes events</p></div></div>
-        {recentEvents.length ? recentEvents.map((event) => <div className="event" key={`${event.observed_at}-${event.message}`}><time>{new Date(event.observed_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time><span className={`dot ${event.severity?.toLowerCase() === "error" ? "critical" : "warning"}`} /><div><strong>{event.message}</strong><p>{event.service_name} · {event.environment}</p></div></div>) : <p className="muted">No incident signals have been received.</p>}
-        <Link className="text-link" href="/alerts">View alerts →</Link>
-      </article>
-
-      <article className="panel trace">
-        <div className="panel-title"><div><h2>Slowest trace</h2><p>{summary.slowestTrace?.message ?? "No trace received"}</p></div><strong>{formatDuration(summary.slowestTrace?.duration_ms ?? 0)}</strong></div>
-        {summary.slowestTrace ? <>
-          <div className="cluster-stat"><span>Service</span><strong>{summary.slowestTrace.service_name}</strong></div>
-          <div className="cluster-stat"><span>Status</span><strong>{summary.slowestTrace.status_code ?? "—"}</strong></div>
-          <div className="cluster-stat"><span>Trace ID</span><strong>{summary.slowestTrace.trace_id ?? "not supplied"}</strong></div>
-        </> : <p className="muted">Send a trace event to see the slowest request here.</p>}
-        <Link className="text-link" href="/traces">Inspect traces →</Link>
+      <article className="panel overview-sources" aria-labelledby="sources-title">
+        <div className="panel-title"><div><h2 id="sources-title">Telemetry sources</h2><p>{records.length} records in the current sample</p></div></div>
+        {records.length > 0 && <div className="overview-source-bar" aria-hidden="true">
+          {sourceCounts.filter(source => source.count > 0).map(source => (
+            <i key={source.type} data-signal={source.type} style={{ flexGrow: source.count }} />
+          ))}
+        </div>}
+        <dl className="overview-source-list">
+          {sourceCounts.map(source => <div key={source.type}>
+            <dt><i data-signal={source.type} aria-hidden="true" />{source.label}</dt>
+            <dd>{source.count}</dd>
+          </div>)}
+        </dl>
+        {summary.slowestTrace && <div className="overview-slowest">
+          <span>Slowest span</span>
+          <strong title={summary.slowestTrace.message}>{summary.slowestTrace.message}</strong>
+          <span>{formatDuration(summary.slowestTrace.duration_ms ?? 0)}</span>
+        </div>}
       </article>
     </div>
-  </>;
+  </div>;
 }

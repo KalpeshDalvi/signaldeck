@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
+import { CountMix } from "@/components/TelemetryVisuals";
 import { formatDuration } from "@/lib/analytics";
 import { readTelemetry } from "@/lib/telemetry";
 import { bottleneckFinding, buildTraceSummaries, spanOperation } from "@/lib/trace-analysis";
@@ -47,6 +48,18 @@ export default async function Traces({ searchParams }: { searchParams: Promise<{
         <Link key={range} href={rangeHref(range)} className={minutes === range ? "active" : ""}>{label}</Link>
       )}
     </nav>
+    {filteredTraces.length > 0 && <div className="visual-grid">
+      <CountMix title="Trace outcomes" description="Traces matching the current filters" entries={[
+        { label: "With errors", count: filteredTraces.filter(trace => trace.errorCount > 0).length, tone: "danger" },
+        { label: "Other traces", count: filteredTraces.filter(trace => trace.errorCount === 0).length, tone: "healthy" },
+      ]} />
+      <CountMix title="Trace latency" description="Duration of traces in the filtered sample" entries={[
+        { label: "Under 100 ms", count: filteredTraces.filter(trace => trace.durationMs < 100).length, tone: "healthy" },
+        { label: "100 to under 500 ms", count: filteredTraces.filter(trace => trace.durationMs >= 100 && trace.durationMs < 500).length, tone: "info" },
+        { label: "500 ms to under 1 s", count: filteredTraces.filter(trace => trace.durationMs >= 500 && trace.durationMs < 1000).length, tone: "warning" },
+        { label: "1 s or more", count: filteredTraces.filter(trace => trace.durationMs >= 1000).length, tone: "violet" },
+      ]} />
+    </div>}
     <div className="trace-layout">
       <article className="panel">
         <div className="panel-title"><div><h2>Recent traces</h2><p>Grouped by trace ID, slowest first · health checks hidden when application traces exist</p></div></div>
