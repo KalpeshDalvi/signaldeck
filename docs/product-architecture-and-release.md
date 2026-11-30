@@ -147,6 +147,22 @@ Lab Overview, Correlation, and Traces read the optional `GET /v1/project-spans` 
 
 After approval, stage the reader and dashboard revisions behind their existing access controls. The production preview can use the reader's tag URL with the existing canonical audience override. Verify the workspace allowlist, old credentials, each new project view, spans in the selected time window, and the masked failure and empty states. Then promote the reader and the production dashboard. Keep the previous revisions as rollback targets. This rollout uses existing schema, read roles, and request-log views.
 
+## Production incident history and Cloud Run RCA
+
+Production **Incidents → Incident history** and **Saved investigations** use the project selection to load workspace-scoped saved records. A saved RCA includes the persisted findings, projected evidence and original source identifiers. Lab operators open the existing response workspace for lifecycle edits. This release exposes the persisted Cloud Run lifecycle state for review.
+
+A separate capture command in the investigator image reads failed native Cloud Run requests from an approved service-specific Cloud Logging view. It groups observations by revision and five-minute window and saves the incident, linked RCA and evidence in one transaction. Replays preserve the original evidence per request. Recognized Cloud Run diagnostics can establish why an affected request failed. The triggering change and actor require additional evidence. Complete availability coverage depends on request traffic and log delivery. The bounded read fails visibly if the request volume exceeds its cap. No AI calls are used.
+
+The database role `signaldeck_cloud_run_capture` can execute the capture procedure against registered workspace, project, region and service combinations. Set `SIGNALDECK_WORKSPACE_ID`, `SIGNALDECK_GCP_PROJECT_ID`, `SIGNALDECK_CLOUD_RUN_REGION`, `SIGNALDECK_CLOUD_RUN_SERVICE`, and `SIGNALDECK_CLOUD_RUN_LOG_VIEW` for the capture job. Use `node capture-cloud-run.js --preview` for a read-only preflight. A bounded historical run accepts UTC `SIGNALDECK_CAPTURE_FROM` and `SIGNALDECK_CAPTURE_TO` within the previous seven days.
+
+After explicit release approval:
+
+1. Confirm the current dashboard and reader revisions, Cloud SQL schema and backup readiness, existing IAP membership, and authorizations for each workspace's incident history and retained evidence. Create a Cloud SQL backup before applying migration 010.
+2. Register the approved capture target in the database. Stage a dedicated Cloud Run capture job with read access to the approved log view and the procedure-only Cloud SQL login. Use version-pinned secrets and a predefined per-job execution budget. Keep the Spacical application revision and configuration in place.
+3. Stage reader and production dashboard revisions. Configure a dedicated version-pinned `SIGNALDECK_PROJECT_ARCHIVE_KEY` on both and set `SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES` on the reader. Set `archiveWorkspace` on the approved Cloud Run monitor target. Use the existing private reader audience and leave the alert, span and general reader credentials distinct.
+4. Verify denied scopes and keys. Use an existing native failure window, when available, to confirm that a replay leaves one saved record per original event and a signed-in operator can open the corresponding RCA. Confirm that incomplete evidence remains unresolved. Enable recurring capture after these checks and verify execution logs, failure alerts and cost. Promote both revisions after validating the signed-in preview and existing Lab clients.
+5. Roll back by pausing the capture schedule and routing dashboard and reader traffic to their recorded prior revisions if their checks fail. Preserve captured evidence through rollback.
+
 ## Release state
 
 The IAP-protected internal pilot is live. The latest revisions, lab results, and rollback points are recorded in the [handoff](CODEX_HANDOFF.md).

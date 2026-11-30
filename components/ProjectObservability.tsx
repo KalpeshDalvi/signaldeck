@@ -24,12 +24,13 @@ const views = {
   traces: { path: "/traces", title: "Traces", description: "Explore application spans and request activity for the selected projects." },
 } as const;
 
-function viewHref(view: ProjectView | "alerts", selectedIds: string[], options?: { minutes?: number; trace?: string }) {
+function viewHref(view: ProjectView | "alerts" | "history" | "investigations", selectedIds: string[], options?: { minutes?: number; trace?: string }) {
   const query = new URLSearchParams();
   for (const id of selectedIds) query.append("project", id);
   if (options?.minutes) query.set("minutes", String(options.minutes));
   if (options?.trace) query.set("trace", options.trace);
-  const path = view === "alerts" ? "/alerts" : views[view].path;
+  const path = view === "alerts" ? "/alerts" : view === "history" ? "/incidents/history" :
+    view === "investigations" ? "/investigations" : views[view].path;
   return query.size ? path + "?" + query.toString() : path;
 }
 
@@ -51,6 +52,11 @@ export function ProjectObservability({ sources, view, params }: {
     </PageHeader>
     {view === "overview" && <div className="project-observability-links">
       <Link className="button" href={viewHref("alerts", selection.selectedIds)} prefetch={false}>View project alerts</Link>
+    </div>}
+    {(view === "incidents" || view === "correlation") && <div className="project-observability-links">
+      {view === "incidents" && <Link className="button" href={viewHref("history", selection.selectedIds)}
+        prefetch={false}>Incident history</Link>}
+      <Link className="button" href={viewHref("investigations", selection.selectedIds)} prefetch={false}>Saved RCAs</Link>
     </div>}
     {(view === "traces" || view === "correlation") && <nav className="trace-timebar" aria-label="Lab span time range">
       <span>Lab span window</span>

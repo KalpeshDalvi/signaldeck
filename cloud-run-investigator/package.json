@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node job.js",
     "trial:ai": "node ai-trial.js",
+    "capture:cloud-run": "node capture-cloud-run.js",
     "test": "node --test test/*.test.mjs"
   },
   "engines": {

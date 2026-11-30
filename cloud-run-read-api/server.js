@@ -13,6 +13,14 @@ if (alertFeedKey && alertFeedKey === key) throw new Error("Alert feed requires a
 if (projectSpansKey && (projectSpansKey === key || projectSpansKey === alertFeedKey)) {
   throw new Error("Project spans require a distinct read key");
 }
+const projectArchiveKey = process.env.SIGNALDECK_PROJECT_ARCHIVE_KEY;
+const archiveWorkspaces = new Set((process.env.SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES ?? "")
+  .split(",").map(value => value.trim()).filter(Boolean));
+if (projectArchiveKey && ([key, alertFeedKey, projectSpansKey].includes(projectArchiveKey) ||
+    !archiveWorkspaces.size || archiveWorkspaces.size > 30 ||
+    [...archiveWorkspaces].some(value => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)))) {
+  throw new Error("Project archive requires a distinct key and an explicit workspace allowlist");
+}
 const pool = new pg.Pool({
   host: process.env.PGHOST, database: process.env.PGDATABASE,
   user: process.env.PGUSER, password: process.env.PGPASSWORD,
@@ -47,6 +55,71 @@ function queryWindow(url, minutes) {
     return { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
   }
   return { from: new Date(now - minutes * 60_000).toISOString(), to: new Date(now).toISOString() };
+}
+
+const projectInvestigationPath = "/v1/project-investigations";
+const projectIncidentPath = "/v1/project-incidents";
+async function readProjectArchive(url, req, res) {
+  if (!projectArchiveKey) return send(res, 404, { error: "not_found" });
+  if (!authorized(req.headers.authorization, projectArchiveKey)) return send(res, 401, { error: "unauthorized" });
+  if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
+  const selected = url.searchParams.getAll("workspace");
+  if (selected.length !== 1 || !archiveWorkspaces.has(selected[0])) {
+    return send(res, 404, { error: "not_found" });
+  }
+  const scope = selected[0];
+  if (url.pathname === projectIncidentPath) {
+    const results = await pool.query(
+      `SELECT i.id, i.title, i.environment, i.severity, i.status, i.owner, i.updated_at,
+              (SELECT l.investigation_id FROM public.incident_investigation_links l
+               WHERE l.workspace_id = i.workspace_id AND l.incident_id = i.id
+               ORDER BY l.investigation_id LIMIT 1) AS investigation_id
+       FROM public.incidents i
+       WHERE i.workspace_id = $1
+       ORDER BY i.updated_at DESC, i.id DESC LIMIT 30`, [scope]
+    );
+    return send(res, 200, { workspace_id: scope, incidents: results.rows });
+  }
+  if (url.pathname === projectInvestigationPath) {
+    const results = await pool.query(
+      `SELECT id, incident_at, environment, impacted_service, status,
+              verified_mechanism IS NOT NULL AS has_verified_mechanism
+       FROM public.investigations
+       WHERE workspace_id = $1
+       ORDER BY incident_at DESC, id DESC LIMIT 30`, [scope]
+    );
+    return send(res, 200, { workspace_id: scope, investigations: results.rows });
+  }
+  const id = url.pathname.slice(projectInvestigationPath.length + 1);
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) return send(res, 404, { error: "not_found" });
+
+  const result = await pool.query(
+    `SELECT id, incident_key, incident_at, environment, impacted_service, suspected_dependency,
+            status, hypothesis, verified_mechanism, initiating_change, initiating_actor,
+            immediate_recovery, recurrence_prevention, verification_plan, limitations, created_at, updated_at
+     FROM public.investigations WHERE workspace_id = $1 AND id = $2`, [scope, id]
+  );
+  if (!result.rowCount) return send(res, 404, { error: "not_found" });
+  const evidence = await pool.query(
+    `SELECT id, source_event_id, source_event_at, captured_at, resource_name,
+            CASE WHEN payload->>'provider' = 'cloud_run' THEN 'cloud_run_request'
+                 ELSE source_type END AS source_type,
+            CASE WHEN payload->>'provider' = 'cloud_run'
+                 THEN 'Cloud Run request returned HTTP ' || (payload->>'status_code')
+                 ELSE 'Preserved source record' END AS summary,
+            CASE WHEN payload->>'provider' = 'cloud_run' THEN jsonb_strip_nulls(jsonb_build_object(
+              'project', payload->'project', 'region', payload->'region', 'service', payload->'service',
+              'revision', payload->'revision', 'provider_insert_id', payload->'provider_insert_id',
+              'log_name', payload->'log_name', 'status_code', payload->'status_code', 'diagnostic', payload->'diagnostic'
+            )) ELSE jsonb_strip_nulls(jsonb_build_object(
+              'trace_id', payload->'trace_id', 'span_id', payload->'span_id', 'status_code', payload->'status_code',
+              'desired_replicas', payload->'desired_replicas', 'ready_replicas', payload->'ready_replicas'
+            )) END AS payload
+     FROM public.investigation_evidence
+     WHERE workspace_id = $1 AND investigation_id = $2
+     ORDER BY source_event_at ASC NULLS LAST, id ASC LIMIT 200`, [scope, id]
+  );
+  return send(res, 200, { workspace_id: scope, investigation: result.rows[0], evidence: evidence.rows });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -104,6 +177,8 @@ const server = http.createServer(async (req, res) => {
       );
       return send(res, 200, { workspace_id: workspace, spans: result.rows });
     }
+    if (url.pathname === projectIncidentPath || url.pathname === projectInvestigationPath ||
+        url.pathname.startsWith(projectInvestigationPath + "/")) return await readProjectArchive(url, req, res);
     if (!authorized(req.headers.authorization)) return send(res, 401, { error: "unauthorized" });
     if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
     if (url.pathname === "/ready") { await pool.query("SELECT 1"); return send(res, 200, { status: "ready" }); }

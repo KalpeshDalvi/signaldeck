@@ -91,3 +91,9 @@
 .project-observation-list > .alert-card {
   flex-wrap: wrap;
 }
+
+.project-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

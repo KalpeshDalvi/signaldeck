@@ -26,7 +26,7 @@ const navigation = [
   },
 ];
 
-const projectPages = new Set(["/", "/alerts", "/incidents", "/correlation", "/traces"]);
+const projectPages = new Set(["/", "/alerts", "/incidents", "/incidents/history", "/investigations", "/correlation", "/traces"]);
 
 function Navigation({ pathname, query = "", projectScope = false }: {
   pathname: string; query?: string; projectScope?: boolean;

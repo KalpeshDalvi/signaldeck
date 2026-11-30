@@ -2,6 +2,14 @@
 
 **Latest verified checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
 
+## 2026-11-30 Central production archive checkpoint
+
+**Verified live, read-only.** Spacical Interiors was ready with 100% of traffic on `spacical-interiors-00002-cs5`. Its approved request-log view returned four HTTP 5xx responses over seven days. Two 502 responses occurred on November 28 and two 500 responses on November 25. The entries contained no recognized Cloud Run failure diagnostic. Searches for nearby service errors by exact revision found no matching request trace ID. The records establish individual request failures and leave the historical cause and outage duration unresolved.
+
+**Implemented and verified locally.** The project-scoped incident history, saved RCA endpoints and Cloud Run capture job are in [PR #27](https://github.com/KalpeshDalvi/signaldeck/pull/27). A standalone build and the disposable PostgreSQL browser scenario verified request capture, replay, workspace authorization, the project picker, saved RCA and postmortem retrieval, and durability after a dashboard restart. It also verified that fixture startup evidence can establish an observed mechanism while a generic 5xx leaves that field unverified.
+
+**Pending live release.** Migration 010, the capture target and schedule, and the production dashboard and private reader revisions require explicit release approval. Confirm IAP audience and listed workspace access before promotion. [Release procedure](product-architecture-and-release.md#production-incident-history-and-cloud-run-rca)
+
 ## 1. End goal and scope
 
 SignalDeck is an incident-first cloud/SRE investigation platform. It should be the place an on-call engineer opens when something breaks. It must:

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
 import { CountMix, type VisualTone } from "@/components/TelemetryVisuals";
+import { getProjectInvestigation, projectInvestigationHref } from "@/lib/project-history";
 import { getArchivedInvestigation } from "@/lib/investigation-archive";
 import { formatCentralDateTime } from "@/lib/time";
 import { Suspense } from "react";
@@ -17,11 +18,13 @@ async function IncidentResponseLink({ id }: { id: string }) {
   return incidentId ? <Link href={`/incidents/${incidentId}`}>Open incident response</Link> : null;
 }
 
-export default async function SavedInvestigationPage({ params }: {
-  params: Promise<{ id: string }>
+export default async function SavedInvestigationPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ workspace?: string | string[] }>;
 }) {
-  const { id } = await params;
-  const result = await getArchivedInvestigation(id);
+  const [{ id }, { workspace }] = await Promise.all([params, searchParams]);
+  const result = Array.isArray(workspace) ? { status: "not_found" as const, data: null } :
+    workspace !== undefined ? await getProjectInvestigation(workspace, id) : await getArchivedInvestigation(id);
   if (result.status !== "ok") {
     return <>
       <PageHeader eyebrow="DURABLE EVIDENCE" title="Investigation unavailable"
@@ -43,14 +46,16 @@ export default async function SavedInvestigationPage({ params }: {
     log: { label: "Logs", tone: "info" },
     k8s_event: { label: "Kubernetes events", tone: "warning" },
     deployment: { label: "Deployments", tone: "violet" },
+    cloud_run_request: { label: "Cloud Run requests", tone: "violet" },
   };
   return <>
     <PageHeader eyebrow="SAVED INVESTIGATION"
       title={`${record.impacted_service ?? "Unknown workload"} · ${record.environment}`}
       description={`Evidence recorded around ${formatCentralDateTime(record.incident_at)}`}>
       <span className="pill info">{record.status}</span>
-      <Suspense><IncidentResponseLink id={record.id} /></Suspense>
-      <a href={`/investigations/${record.id}/postmortem`}>Download draft postmortem</a>
+      {workspace === undefined && <Suspense><IncidentResponseLink id={record.id} /></Suspense>}
+      <a href={typeof workspace === "string" ? projectInvestigationHref(workspace, record.id, true)
+        : `/investigations/${record.id}/postmortem`}>Download draft postmortem</a>
     </PageHeader>
     <p style={{ marginBottom: 16 }}><Link href="/investigations">All saved investigations</Link></p>
     {counts.size > 0 && <div className="visual-spacing">
@@ -79,7 +84,7 @@ export default async function SavedInvestigationPage({ params }: {
       {evidence.length === 0 ? <p>No evidence records have been stored for this investigation.</p> :
         <div className="list visual-evidence-list">{evidence.map(item =>
           <div className="list-item" key={item.id}><div style={{ width: "100%" }}>
-            <strong>{item.source_type} · {item.summary}</strong>
+            <strong>{types[item.source_type]?.label ?? item.source_type} · {item.summary}</strong>
             <p>Observed: {item.source_event_at ? <time dateTime={item.source_event_at}>{formatCentralDateTime(item.source_event_at)}</time> : "Unknown"}
               {" · "}Captured: <time dateTime={item.captured_at}>{formatCentralDateTime(item.captured_at)}</time></p>
             <small>Resource: {item.resource_name ?? "Unknown"} · Source ID: {item.source_event_id}</small>

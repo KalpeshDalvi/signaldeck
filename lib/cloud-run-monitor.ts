@@ -14,6 +14,7 @@ export type CloudRunTarget = {
   region: string;
   service: string;
   logView?: string;
+  archiveWorkspace?: string;
 };
 type CloudRunRequest = { id: string; timestamp: string; revision: string; status: number; durationMs: number | null };
 type CloudRunLogPage = {
@@ -29,7 +30,7 @@ type CloudRunLogPage = {
 
 function parseTarget(value: unknown): CloudRunTarget | null {
   if (!value || typeof value !== "object") return null;
-  const { id, app, project, region, service, logView } = value as Record<string, unknown>;
+  const { id, app, project, region, service, logView, archiveWorkspace } = value as Record<string, unknown>;
   if (typeof id !== "string" || !workspaceName.test(id) ||
       typeof app !== "string" || !app.trim() || app.trim().length > 80 || /[\u0000-\u001f\u007f]/.test(app) ||
       typeof project !== "string" || !resourceName.test(project) ||
@@ -38,7 +39,9 @@ function parseTarget(value: unknown): CloudRunTarget | null {
   if (logView !== undefined && (typeof logView !== "string" ||
       !logView.startsWith(`projects/${project}/`) ||
       !/^projects\/[a-z0-9-]+\/locations\/[a-z0-9-]+\/buckets\/[A-Za-z0-9_-]+\/views\/[A-Za-z0-9_-]+$/.test(logView))) return null;
-  return { id, app: app.trim(), project, region, service, logView };
+  if (archiveWorkspace !== undefined && (typeof archiveWorkspace !== "string" ||
+      archiveWorkspace === "default" || !workspaceName.test(archiveWorkspace))) return null;
+  return { id, app: app.trim(), project, region, service, logView, ...(archiveWorkspace ? { archiveWorkspace } : {}) };
 }
 
 export function cloudRunMonitorTargets(env: Record<string, string | undefined> = process.env): CloudRunTarget[] {
@@ -55,9 +58,15 @@ export function cloudRunMonitorTargets(env: Record<string, string | undefined> =
     }
     if (!Array.isArray(values) || values.length > 30) return [];
     const targets = new Map<string, CloudRunTarget>();
+    const archiveProjects = new Map<string, string>();
     for (const value of values) {
       const target = parseTarget(value);
       if (!target || targets.has(target.id)) return [];
+      if (target.archiveWorkspace) {
+        const archiveProject = archiveProjects.get(target.archiveWorkspace);
+        if (archiveProject && archiveProject !== target.project) return [];
+        archiveProjects.set(target.archiveWorkspace, target.project);
+      }
       targets.set(target.id, target);
     }
     return [...targets.values()];
