@@ -1,6 +1,6 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
-**Latest verified checkpoint:** November 30, 2026 Central. The redesigned dashboard serves 100% of production traffic on `signaldeck-dashboard-interface-v1`. Signed-in verification passed across ten routes, including a resolved incident and its preserved recovery evidence. See the dashboard redesign release below for validation and rollback. Reverify live state before changing infrastructure.
+**Latest verified checkpoint:** November 30, 2026 Central. The redesigned dashboard serves 100% of production traffic on `signaldeck-dashboard-interface-v1`. Signed-in verification passed across ten routes, including a resolved incident and its preserved recovery evidence. The separate Spacical workspace passed signed-in request monitoring. See the dashboard redesign release below for validation and rollback. Reverify live state before changing infrastructure.
 
 ## 1. End goal and scope
 
@@ -270,6 +270,12 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - The navigation, telemetry visuals and incident interface refresh merged through [PR #23](https://github.com/KalpeshDalvi/signaldeck/pull/23) as `5a89519`. All four [product validation jobs](https://github.com/KalpeshDalvi/signaldeck/actions/runs/46507495571) passed on that commit.
 - [Cloud Build](https://console.cloud.google.com/cloud-build/builds;region=us-central1/ae0cfd64-3bcb-447b-92f0-aa444ded353b?project=signaldeck-lab-kd) produced the digest-pinned image for `signaldeck-dashboard-interface-v1`. Signed-in browser checks passed on ten routes at zero traffic and again after assigning 100% of canonical traffic. The resolved incident and archive retained both links, the original evidence and the recorded recovery. IAP, service IAM and runtime settings matched the baseline. The first post-cutover log check recorded successful requests and zero matching errors or HTTP 5xx.
 - The temporary preview tag was removed. Traffic rollback target is `signaldeck-dashboard-mvp-drill-v1`. The current workspace has no Cloud Run request targets configured. Hosted target setup, live GKE egress evidence collection, and external paging remain separate rollout items. Client acceptance of the redesign is pending. [Issue #7 release record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7291243921)
+
+### Spacical Interiors production request-monitoring pilot · November 30, 2026 Central
+
+- The IAP-protected `signaldeck-production` service runs the redesigned dashboard image from `5a89519` in the separate `spacical-production` workspace. The dedicated runtime identity has a resource-level grant on the Spacical request log view. The service has a two-instance cap, scales to zero, and uses an OAuth client configured on this service.
+- Unauthenticated requests redirected to Google. The signed-in browser verified the target picker, request charts, 100 Spacical request rows with zero 5xx in that sample, and rejection of an unconfigured target. The log view returned zero rows for the lab dashboard. Spacical and the lab dashboard retained their preflight specs and routing.
+- The request monitor reads native request logs on demand. Continuous incident detection, durable evidence, dependency RCA, and paging for this workspace are pending separate acceptance. To contain the pilot, revoke access on the new service or remove the configured target through an authorized Cloud Run change. [Issue #7 rollout checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7292003897)
 
 ## 6. Acceptance criteria and work after the immediate blocker
 
