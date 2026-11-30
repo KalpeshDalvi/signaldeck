@@ -1,6 +1,6 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
-**Latest verified checkpoint:** November 30, 2026 Central. Production Alerts shows the scoped Lab and Spacical sources under a project filter. Signed-in post-cutover verification passed. The redesigned Lab dashboard and Spacical app kept their previous revisions. See the rollout sections for current revisions, validation and rollback. Reverify live state before changing infrastructure.
+**Latest verified checkpoint:** November 30, 2026 Central. Production Alerts has the searchable multi-project picker. Signed-in verification passed for the combined Lab and Spacical view. See the rollout sections for current revisions, coverage and rollback. Reverify live state before changing infrastructure.
 
 ## 1. End goal and scope
 
@@ -282,6 +282,12 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - [PR #25](https://github.com/KalpeshDalvi/signaldeck/pull/25) merged as `21d3c57` with all four [product checks](https://github.com/KalpeshDalvi/signaldeck/actions/runs/46518995921) passing. `signaldeck-production-project-alerts-v1` and `signaldeck-read-api-alert-feed-v1` serve 100% of traffic. The production runtime can invoke only the private reader using a distinct alert-summary credential whose application permission is restricted to the Lab's fixed-workspace feed.
 - Signed-in verification passed on tagged previews and the [production Alerts page](https://signaldeck-production-295916870482.us-central1.run.app/alerts). All projects showed 11 Lab investigations, and both filters, evidence links, request-error drilldown, and unknown-filter rejection passed. The Spacical sample had zero HTTP 5xx in the previous 24 hours. The Lab archive and acknowledgement UI still worked. The post-cutover check found no revision errors.
 - Preview tags were removed. The Lab dashboard and Spacical app retained their prior specifications and routing. Roll back traffic to `signaldeck-production-spacical-v1` and `signaldeck-read-api-00010-48x` if needed. Production alert viewing is live, and automated Spacical incident detection remains open. [Issue #7 rollout checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7292784823)
+
+### Searchable project picker release · November 30, 2026 Central
+
+- [PR #26](https://github.com/KalpeshDalvi/signaldeck/pull/26) merged as `a6742a5`, and all four [product checks](https://github.com/KalpeshDalvi/signaldeck/actions/runs/46534175700) passed on main. The image from Cloud Build `55ad3152-85eb-48f0-9109-73c9dfb8bc02` now serves 100% of production dashboard traffic as `signaldeck-production-project-picker-v1`.
+- Signed-in checks passed on the staged and canonical URLs. They covered the Overview link, all projects, each individual scope, combined selection, existing URLs, an unknown project, and the Spacical request view. The Lab Kubernetes page showed current workloads, services, and events. No revision errors appeared in the initial post-cutover check.
+- The production dashboard combines project alert summaries and offers Spacical request metrics. Full Kubernetes workload details remain in the Lab dashboard. VM monitoring and operator pilot acceptance are pending. IAP, IAM and runtime configuration matched preflight. The preview tag was removed and the rollback revision is `signaldeck-production-project-alerts-v1`. [Issue #7 rollout record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7294874269)
 
 ## 6. Acceptance criteria and work after the immediate blocker
 
