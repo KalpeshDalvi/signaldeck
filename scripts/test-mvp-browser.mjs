@@ -53,8 +53,15 @@ async function start(t, { file, cwd = root, port, endpoint, env }) {
   let diagnostics = "";
   child.stderr.on("data", data => { diagnostics = (diagnostics + data).slice(-2000); });
   const stop = async () => {
-    if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
-    await exit;
+    if (child.exitCode !== null || child.signalCode) return;
+    child.kill("SIGTERM");
+    // A disposable server may wait for an idle browser connection during shutdown.
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 3000).unref();
+    try {
+      await exit;
+    } finally {
+      clearTimeout(deadline);
+    }
   };
   t.after(stop);
   const origin = `http://127.0.0.1:${port}`;
