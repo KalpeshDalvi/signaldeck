@@ -265,6 +265,12 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - Before an approved cleanup test, verify the account, database, backup, eligible scope and index validity. Apply 008 outside a transaction and check `pg_index.indisvalid` before using 009. Start with one small batch in the approved workspace and compare retained archive and lifecycle records. Record each batch result separately. Pause further batches or a future schedule if checks fail. Reversibility for deleted raw rows depends on database backups.
 - The staged candidate still has zero canonical traffic. Signed-in reads displayed the resolved incident and both evidence links. Existing IAP settings contain zero allowlisted programmatic clients, and no authenticated browser automation is available for the hosted write check. An authorized responder can add one test note to the [staged drill incident](https://mvp-drill---signaldeck-dashboard-4xugrlc6la-uc.a.run.app/incidents/681f3e1d-12fe-42c4-8f9c-c081980f95e4), refresh, and confirm the note appears once while the record stays resolved. Record the evidence and obtain separate approval for traffic promotion. The canonical rollback target is `signaldeck-dashboard-pilot-alerts-v1`.
 
+### Project alerts candidate · November 30, 2026 Central
+
+- The production dashboard candidate adds an **All projects** view with **SignalDeck Lab** and **Spacical Interiors** filters. The Lab supplies saved investigations through a fixed-workspace summary feed with a dedicated credential. Spacical supplies Cloud Run HTTP 5xx from the most recent 24 hours through its existing service-specific log view. The combined view reports source outages and links to the original views.
+- The standalone browser drill passed with disposable PostgreSQL and a scoped Cloud Logging fixture. It tested the combined feed, both filters, evidence links, the server-error drilldown, phone-width layout, and partial source failure. The feed rejects its credential on full data routes and preserves the Lab's workspace boundary.
+- Shared runtime changes, merge, and promotion require explicit approval. Recheck the IAP audience, existing roles, and live revisions. Stage both services with the dedicated alert credential and service-scoped Cloud Run IAM, then verify the existing Lab client and the production view. See [project alert release requirements](product-architecture-and-release.md#project-alerts).
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

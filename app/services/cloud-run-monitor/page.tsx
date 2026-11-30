@@ -9,23 +9,27 @@ import "./monitor.css";
 export const dynamic = "force-dynamic";
 
 export default async function CloudRunMonitorPage({ searchParams }: {
-  searchParams: Promise<{ target?: string | string[] }>;
+  searchParams: Promise<{ target?: string | string[]; errors?: string | string[] }>;
 }) {
   const targets = cloudRunMonitorTargets();
-  const { target: targetId } = await searchParams;
+  const { target: targetId, errors } = await searchParams;
   const target = selectCloudRunTarget(targets, targetId);
   if (!target) notFound();
 
-  const result = await readCloudRunRequests(target);
+  const errorsOnly = errors === "1";
+  const href = cloudRunMonitorHref(target.id);
+  const result = await readCloudRunRequests(target, { errorsOnly });
   const requests = result.status === "available" ? result.requests : [];
   const durations = requests.flatMap(request => request.durationMs === null ? [] : [request.durationMs]);
   const serverErrors = requests.filter(request => request.status >= 500).length;
 
   return <>
     <PageHeader eyebrow="CLOUD RUN" title={target.service} description={`${target.app} · ${target.project} · ${target.region}`}>
-      <a className="button" href={cloudRunMonitorHref(target.id)}>Refresh</a>
+      <a className="button" href={errorsOnly ? href : href + "&errors=1"}>{errorsOnly ? "All requests" : "Server errors only"}</a>
+      <a className="button" href={errorsOnly ? href + "&errors=1" : href}>Refresh</a>
     </PageHeader>
     <form className="panel cloud-run-target-picker" action="/services/cloud-run-monitor" method="get">
+      {errorsOnly && <input type="hidden" name="errors" value="1" />}
       <label htmlFor="cloud-run-target">App and service</label>
       <select id="cloud-run-target" name="target" defaultValue={target.id} key={target.id}>
         {Array.from(groupCloudRunTargets(targets), ([app, services]) => <optgroup key={app} label={app}>
@@ -56,7 +60,7 @@ export default async function CloudRunMonitorPage({ searchParams }: {
       </div>}
       <article className="panel">
         <div className="panel-title"><div>
-          <h2>Recent requests</h2>
+          <h2>{errorsOnly ? "Recent server errors" : "Recent requests"}</h2>
           <p>{result.more ? "Showing the latest page of up to 100 logs." : "Showing available logs from the past 24 hours."} Source is Cloud Run request logging.</p>
         </div></div>
         {requests.length ? <div className="cloud-run-monitor-table">
@@ -69,7 +73,7 @@ export default async function CloudRunMonitorPage({ searchParams }: {
               <td>{request.revision}</td>
             </tr>)}</tbody>
           </table>
-        </div> : <p>No request records were returned in the past 24 hours.</p>}
+        </div> : <p>{errorsOnly ? "No server errors were returned in the past 24 hours." : "No request records were returned in the past 24 hours."}</p>}
       </article>
     </> : <article className="panel empty-state">
       <h2>Request logs unavailable</h2>

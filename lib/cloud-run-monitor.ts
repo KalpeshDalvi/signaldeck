@@ -94,7 +94,7 @@ function logName(target: CloudRunTarget) {
   return `projects/${target.project}/logs/run.googleapis.com%2Frequests`;
 }
 
-function requestQuery(target: CloudRunTarget, now: Date) {
+function requestQuery(target: CloudRunTarget, now: Date, errorsOnly: boolean) {
   const since = new Date(now.getTime() - WINDOW_MS);
   return {
     resourceNames: [target.logView ?? `projects/${target.project}`],
@@ -104,6 +104,7 @@ function requestQuery(target: CloudRunTarget, now: Date) {
       `resource.labels.location="${target.region}"`,
       `resource.labels.service_name="${target.service}"`,
       `logName="${logName(target)}"`,
+      ...(errorsOnly ? ["httpRequest.status >= 500", "httpRequest.status <= 599"] : []),
       `timestamp >= "${since.toISOString()}"`,
       `timestamp <= "${now.toISOString()}"`,
     ].join(" AND "),
@@ -134,7 +135,7 @@ export function cloudRunRequestRows(page: CloudRunLogPage, target: CloudRunTarge
   return [...requests.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
 }
 
-export async function readCloudRunRequests(target: CloudRunTarget): Promise<
+export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly = false } = {}): Promise<
   { status: "available"; requests: CloudRunRequest[]; more: boolean } |
   { status: "unavailable" | "permission_denied" }
 > {
@@ -147,7 +148,7 @@ export async function readCloudRunRequests(target: CloudRunTarget): Promise<
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(requestQuery(target, now)),
+      body: JSON.stringify(requestQuery(target, now, errorsOnly)),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(8000),
@@ -157,7 +158,12 @@ export async function readCloudRunRequests(target: CloudRunTarget): Promise<
     const page = await response.json() as CloudRunLogPage;
     if (!page || typeof page !== "object" || Array.isArray(page) ||
         (page.entries !== undefined && !Array.isArray(page.entries))) return { status: "unavailable" };
-    return { status: "available", requests: cloudRunRequestRows(page, target, now), more: Boolean(page.nextPageToken) };
+    const requests = cloudRunRequestRows(page, target, now);
+    return {
+      status: "available",
+      requests: errorsOnly ? requests.filter(request => request.status >= 500) : requests,
+      more: Boolean(page.nextPageToken),
+    };
   } catch {
     return { status: "unavailable" };
   }

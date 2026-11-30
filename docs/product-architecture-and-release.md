@@ -131,6 +131,14 @@ For a hosted pilot, use an authenticated access boundary and an approved service
 
 The request page reads up to 100 records from the past 24 hours. Its counts and latency describe the returned sample. Application dependency investigations still require OpenTelemetry spans for the app and its downstream calls.
 
+## Project alerts
+
+The production **Alerts** page combines configured sources in a recent-first list. Filters use source IDs rather than GCP project IDs so the Lab and Spacical remain distinct even when they share a GCP project. The Spacical source reads up to 100 HTTP 5xx request logs from the previous 24 hours using the existing service-specific log view. Lab contributes up to 30 saved investigations. The dashboard displays up to 50 combined rows and reports unavailable sources individually.
+
+Configure `SIGNALDECK_ALERT_FEED_KEY` on the private Lab read API and the production dashboard as a version-pinned secret. This key must differ from the full Lab read key. The new `GET /v1/alert-feed` returns only investigation ID, capture time, service, and environment from the read API's fixed workspace. In production set `SIGNALDECK_ALERT_FEED_API_URL` to that API origin, `SIGNALDECK_ALERT_FEED_WORKSPACE` to its workspace ID, and `SIGNALDECK_ALERT_FEED_DASHBOARD_URL` to the authenticated Lab dashboard origin. Scope the new secret to these two runtimes and grant the production runtime invoker access on the private read API service. Keep incident acknowledgement and evidence access in the signed-in Lab dashboard.
+
+Verify that the production IAP audience is authorized to see Lab alert summaries before enabling the feed. Stage the read API and production dashboard images. When configuring a tagged read API URL in a zero-traffic dashboard revision, set `SIGNALDECK_ALERT_FEED_API_AUDIENCE` to the read API’s canonical origin. Verify the previous Lab client still works, and exercise both filters with a signed-in operator. Verify the feed key cannot read full telemetry or investigation details. Roll back production dashboard traffic first if the UI checks fail. Roll back the read API separately if its existing consumers are affected. Current Spacical log view data remains available through **Services**.
+
 ## Release state
 
 The IAP-protected internal pilot is live. The latest revisions, lab results, and rollback points are recorded in the [handoff](CODEX_HANDOFF.md).
