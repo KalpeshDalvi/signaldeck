@@ -151,9 +151,11 @@ test("disposable browser completes a linked incident and retains its resolution 
 
     // Loopback metadata and gateway exercise the dashboard's two auth headers without cloud credentials.
     const token = jsonToken();
+    const tokenAudiences = new Set();
     const metadata = await serve(t, (request, response) => {
       response.setHeader("Metadata-Flavor", "Google");
-      const pathname = new URL(request.url, "http://localhost").pathname;
+      const { pathname, searchParams } = new URL(request.url, "http://localhost");
+      if (pathname.endsWith("/identity")) tokenAudiences.add(searchParams.get("audience"));
       if (pathname.endsWith("/token")) {
         response.setHeader("Content-Type", "application/json");
         response.end(JSON.stringify({ access_token: "cloud-run-fixture-token", expires_in: 3600, token_type: "Bearer" }));
@@ -225,7 +227,8 @@ test("disposable browser completes a linked incident and retains its resolution 
         GCE_METADATA_IP: new URL(metadata).host,
         NODE_OPTIONS: "--import=" + new URL("scripts/fixtures/cloud-run-alert-logging.mjs", root).href,
         SIGNALDECK_WORKSPACE_ID: "spacical-production",
-        SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_KEY: alertFeedKey,
+        SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_API_AUDIENCE: reader.origin,
+        SIGNALDECK_ALERT_FEED_KEY: alertFeedKey,
         SIGNALDECK_ALERT_FEED_WORKSPACE: "default", SIGNALDECK_ALERT_FEED_DASHBOARD_URL: app.origin,
         SIGNALDECK_CLOUD_RUN_MONITOR_WORKSPACE: "spacical-production",
         SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([{
@@ -246,6 +249,7 @@ test("disposable browser completes a linked incident and retains its resolution 
       const alerts = page.getByRole("region", { name: "Recent alerts" });
       const labEvidence = alerts.getByRole("link", { name: "Review evidence" });
       await labEvidence.waitFor();
+      assert.ok(tokenAudiences.has(reader.origin));
       await alerts.getByText("HTTP 503", { exact: true }).waitFor();
       assert.equal(await labEvidence.getAttribute("href"), app.origin + "/investigations/" + archive.id);
       assert.equal(await alerts.getByText(/HTTP (200|502)/).count(), 0);

@@ -1,7 +1,7 @@
 import { cloudRunMonitorHref, cloudRunMonitorTargets, readCloudRunRequests, type CloudRunTarget } from "./cloud-run-monitor";
 import { getReadApiIdentityToken } from "./read-api-auth";
 
-type ArchiveSource = { id: "lab"; label: string; kind: "archive"; api: URL; workspace: string; dashboard: URL };
+type ArchiveSource = { id: "lab"; label: string; kind: "archive"; api: URL; audience: string; workspace: string; dashboard: URL };
 type CloudRunSource = { id: string; label: string; kind: "cloud-run"; target: CloudRunTarget };
 export type AlertSource = ArchiveSource | CloudRunSource;
 type Alert = {
@@ -34,16 +34,17 @@ export function alertSources(): AlertSource[] {
     id: `cloud-run-${target.id}`, label: target.app, kind: "cloud-run", target,
   }));
   const api = configuredOrigin(process.env.SIGNALDECK_ALERT_FEED_API_URL);
+  const audience = configuredOrigin(process.env.SIGNALDECK_ALERT_FEED_API_AUDIENCE ?? api?.origin);
   const dashboard = configuredOrigin(process.env.SIGNALDECK_ALERT_FEED_DASHBOARD_URL);
   const workspace = process.env.SIGNALDECK_ALERT_FEED_WORKSPACE;
   const key = process.env.SIGNALDECK_ALERT_FEED_KEY;
-  if (!api || !dashboard || !workspace || !key) return targets;
-  return [{ id: "lab", label: "SignalDeck Lab", kind: "archive", api, workspace, dashboard }, ...targets];
+  if (!api || !audience || !dashboard || !workspace || !key) return targets;
+  return [{ id: "lab", label: "SignalDeck Lab", kind: "archive", api, audience: audience.origin, workspace, dashboard }, ...targets];
 }
 
 async function readArchive(source: ArchiveSource): Promise<Result> {
   try {
-    const idToken = await getReadApiIdentityToken(source.api.origin);
+    const idToken = await getReadApiIdentityToken(source.audience);
     if (!idToken) return { source, available: false };
     const response = await fetch(new URL("/v1/alert-feed", source.api), {
       headers: {
