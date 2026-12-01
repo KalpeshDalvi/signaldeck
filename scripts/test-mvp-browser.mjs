@@ -556,6 +556,17 @@ test("disposable browser completes a linked incident and retains its resolution 
       await page.goto(production.origin + "/?project=gcp-fixture-project");
       await page.getByRole("heading", { name: "Cloud Run request activity" }).first().waitFor();
       assert.equal(await labSection.count(), 0);
+      const requestCharts = page.getByRole("article", { name: "Cloud Run request activity" });
+      const sampleChart = requestCharts.filter({ hasText: "Earlier requests may exist" });
+      await sampleChart.waitFor();
+      assert.equal(await sampleChart.locator(".activity-column--recorded").count(), 2);
+      await requestCharts.filter({ hasText: "Past 24 hours" }).waitFor();
+      await sampleChart.getByRole("link", { name: "View requests" }).click();
+      const detailsChart = page.getByRole("article", { name: "Request activity", exact: true });
+      await detailsChart.getByText(/Earlier requests may exist/).waitFor();
+      assert.equal(await detailsChart.locator(".activity-column--recorded").count(), 2);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.goto(production.origin + "/?project=gcp-fixture-project");
       await mainNav.getByRole("link", { name: "Incidents", exact: true }).click();
       await page.waitForURL(url => url.pathname === "/incidents" && url.searchParams.get("project") === "gcp-fixture-project");
       await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();

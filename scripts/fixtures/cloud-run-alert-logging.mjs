@@ -22,8 +22,8 @@ globalThis.fetch = async (input, options) => {
   const container = query.filter.includes("varlog%2Fsystem");
   const view = container ? service + "-container" : service;
   assert.deepEqual(query.resourceNames, [`projects/${project.id}/locations/global/buckets/requests/views/${view}`]);
-  const entry = (status, service, insertId) => ({
-    insertId, timestamp: new Date(Date.now() - 1000).toISOString(),
+  const entry = (status, service, insertId, age = 1000) => ({
+    insertId, timestamp: new Date(Date.now() - age).toISOString(),
     logName: `projects/${project.id}/logs/run.googleapis.com%2Frequests`,
     resource: { type: "cloud_run_revision", labels: {
       project_id: project.id, location: "us-central1", service_name: service, revision_name: service + "-fixture",
@@ -44,9 +44,10 @@ globalThis.fetch = async (input, options) => {
       resource: { ...stderr.resource, labels: { ...stderr.resource.labels, service_name: "foreign", revision_name: "foreign-fixture" } },
     }] });
   }
-  return Response.json({ entries: [
+  const more = service === "spacical-interiors" ? { nextPageToken: "earlier-request-logs" } : {};
+  return Response.json({ ...more, entries: [
     entry(project.status, service, "failure"),
-    entry(200, service, "success"),
+    entry(200, service, "success", 3 * 60_000),
     entry(502, "foreign-service", "foreign"),
   ] });
 };
