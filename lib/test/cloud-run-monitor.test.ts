@@ -49,7 +49,9 @@ test("only in-window request status, duration and revision from the selected Clo
       project_id: "example-project", location: "us-central1",
       service_name: "spacical-interiors", revision_name: "spacical-interiors-00002-cs5",
     } },
-    httpRequest: { status: 502, latency: "0.105s", requestUrl: "https://example.invalid/?private=value", remoteIp: "192.0.2.10" },
+    traceSampled: true,
+    trace: "projects/example-project/traces/0123456789abcdef0123456789abcdef",
+    httpRequest: { status: 502, latency: "0.105s", requestMethod: "GET", requestUrl: "https://example.invalid/?private=value", remoteIp: "192.0.2.10" },
   };
   const foreign = { ...record, resource: { ...record.resource, labels: { ...record.resource.labels, service_name: "other" } } };
   const wrongLog = { ...record, logName: "projects/example-project/logs/run.googleapis.com%2Fstdout" };
@@ -60,5 +62,13 @@ test("only in-window request status, duration and revision from the selected Clo
   assert.deepEqual(result, [{
     id: "spacical-interiors-00002-cs5:2026-11-28T21:59:00Z:fixture-001",
     timestamp: "2026-11-28T21:59:00Z", revision: "spacical-interiors-00002-cs5", status: 502, durationMs: 105,
+    method: "GET", sampledTraceId: "0123456789abcdef0123456789abcdef",
   }]);
+  for (const trace of ["projects/other-project/traces/0123456789abcdef0123456789abcdef",
+    "projects/example-project/traces/00000000000000000000000000000000"]) {
+    const [row] = cloudRunRequestRows({ entries: [{ ...record, trace }] }, target, now);
+    assert.equal(row.sampledTraceId, undefined);
+  }
+  const [unsampled] = cloudRunRequestRows({ entries: [{ ...record, traceSampled: false }] }, target, now);
+  assert.equal(unsampled.sampledTraceId, undefined);
 });

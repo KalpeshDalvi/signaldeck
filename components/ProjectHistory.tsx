@@ -43,7 +43,7 @@ export function ProjectHistory({ sources, project, page }: {
   </>;
 }
 
-async function IncidentRows({ scope }: { scope: ProjectArchiveScope }) {
+export async function IncidentRows({ scope }: { scope: ProjectArchiveScope }) {
   const result = await listProjectIncidents(scope.workspace);
   if (result.status !== "ok" || !Array.isArray(result.data.incidents)) return <p role="status">Incident history is unavailable for this project.</p>;
   const incidents = result.data.incidents;

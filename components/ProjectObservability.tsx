@@ -3,11 +3,14 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
 import { ProjectPicker } from "@/components/ProjectPicker";
+import { ProjectLiveRefresh } from "@/components/ProjectLiveRefresh";
+import { IncidentRows } from "@/components/ProjectHistory";
 import { CountMix, RankedBars, TimeVolume } from "@/components/TelemetryVisuals";
 import { TraceWaterfall } from "@/components/TraceWaterfall";
 import { formatDuration, percentile } from "@/lib/analytics";
-import { cloudRunMonitorHref } from "@/lib/cloud-run-monitor";
+import { cloudRunMonitorHref, type CloudRunRequest } from "@/lib/cloud-run-monitor";
 import { groupAlertProjects, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
+import { projectArchiveScopes } from "@/lib/project-history";
 import { projectTraceRanges, readProjectObservations, type ProjectObservation, type ProjectView } from "@/lib/project-observability";
 import { formatCentralDateTime } from "@/lib/time";
 import { buildTraceSummaries, type TraceSummary } from "@/lib/trace-analysis";
@@ -19,9 +22,10 @@ export type ProjectViewParams = { project?: string | string[]; minutes?: string;
 
 const views = {
   overview: { path: "/", title: "Overview", description: "Request health and application traces across connected projects." },
-  incidents: { path: "/incidents", title: "Incidents", description: "Review saved investigations and recent server failures by project." },
+  incidents: { path: "/incidents", title: "Incidents", description: "Track saved incidents, their RCA, and recent signals across connected projects." },
   correlation: { path: "/correlation", title: "Correlation", description: "Follow observed dependencies and compare failures by deployed revision." },
-  traces: { path: "/traces", title: "Traces", description: "Explore application spans and request activity for the selected projects." },
+  traces: { path: "/traces", title: "Traces", description: "Explore ingested spans and sampled Cloud Run requests for the selected projects." },
+  logs: { path: "/logs", title: "Logs", description: "Read current request records from the connected Cloud Logging views." },
 } as const;
 
 function viewHref(view: ProjectView | "alerts" | "history" | "investigations", selectedIds: string[], options?: { minutes?: number; trace?: string }) {
@@ -41,12 +45,14 @@ export function ProjectObservability({ sources, view, params }: {
   const selection = selectAlertProjects(projects, params.project);
   if (!selection) notFound();
   const { path, title, description } = views[view];
-  const minutes = projectTraceRanges.find(([value]) => String(value) === params.minutes)?.[0] ?? 1440;
+  const minutes = projectTraceRanges.find(([value]) => String(value) === params.minutes)?.[0] ?? (view === "logs" ? 60 : 1440);
+  const hasRange = view === "traces" || view === "correlation" || view === "logs";
+  const scopes = view === "incidents" ? projectArchiveScopes(selection.projects) : [];
 
   return <>
     <PageHeader eyebrow="PROJECT MONITORING" title={title} description={description}>
       <ProjectPicker key={selection.selectedIds.join(",")} action={path}
-        minutes={view === "traces" || view === "correlation" ? minutes : undefined}
+        minutes={hasRange ? minutes : undefined}
         options={projects.map(({ id, label, description, searchText }) => ({ id, label, description, searchText }))}
         selectedIds={selection.selectedIds} />
     </PageHeader>
@@ -58,8 +64,15 @@ export function ProjectObservability({ sources, view, params }: {
         prefetch={false}>Incident history</Link>}
       <Link className="button" href={viewHref("investigations", selection.selectedIds)} prefetch={false}>Saved RCAs</Link>
     </div>}
-    {(view === "traces" || view === "correlation") && <nav className="trace-timebar" aria-label="Lab span time range">
-      <span>Lab span window</span>
+    {(view === "logs" || view === "traces" || view === "incidents") && <ProjectLiveRefresh />}
+    {scopes.length > 0 && <div className="project-observations">
+      {scopes.map(scope => <section key={scope.workspace} className="project-observation" aria-labelledby={`primary-incidents-${scope.workspace}`}>
+        <div className="panel-title"><h2 id={`primary-incidents-${scope.workspace}`}>Saved incidents · {scope.label}</h2></div>
+        <Suspense fallback={<p role="status">Loading saved incidents…</p>}><IncidentRows scope={scope} /></Suspense>
+      </section>)}
+    </div>}
+    {hasRange && <nav className="trace-timebar" aria-label="Telemetry time range">
+      <span>Time range</span>
       {projectTraceRanges.map(([range, label]) => (
         <Link key={range} href={viewHref(view, selection.selectedIds, { minutes: range })} prefetch={false}
           aria-current={range === minutes ? "page" : undefined} className={range === minutes ? "active" : undefined}>{label}</Link>
@@ -108,6 +121,7 @@ function LabObservationPanel({ observation, view, minutes, selectedIds, trace: t
   observation: LabObservation; view: ProjectView; minutes: number; selectedIds: string[]; trace?: string;
 }) {
   const { source, archive, spans } = observation;
+  if (view === "logs") return <p>Open the connected Lab workspace to read its ingested OpenTelemetry application logs.</p>;
   if (view === "incidents") {
     if (!archive?.available) return <p role="status">The Lab investigation archive is unavailable.</p>;
     return <>
@@ -201,7 +215,26 @@ function FailedPath({ trace, minutes, selectedIds }: { trace: TraceSummary; minu
 }
 
 function CloudRunObservationPanel({ observation, view }: { observation: RequestObservation; view: ProjectView }) {
-  const { source, requests } = observation;
+  const { source, requests, containerLogs } = observation;
+  if (view === "logs") return <>
+    <h3>Request logs</h3>
+    {requests.status !== "available" ? <p role="status">Cloud Run request logs are unavailable.</p>
+      : requests.requests.length ? <CloudRunRequestList rows={requests.requests} />
+        : <p>No Cloud Run request records in this time range.</p>}
+    <h3>Container logs</h3>
+    {containerLogs?.status === "available" ? <>
+      {containerLogs.logs.length ? <ul className="list project-observation-list">
+        {containerLogs.logs.slice(0, 30).map(log => <li key={log.id} className="alert-card">
+          <span className={`pill ${["ERROR", "CRITICAL", "ALERT", "EMERGENCY"].includes(log.severity) ? "critical" : "info"}`}>{log.severity}</span>
+          <div><strong>{log.stream}</strong>
+            <p>{log.revision} · <time dateTime={log.timestamp}>{formatCentralDateTime(log.timestamp)}</time></p>
+          </div>
+        </li>)}
+      </ul> : <p>No container log records in this time range.</p>}
+      <a href={`https://console.cloud.google.com/run/detail/${source.target.region}/${source.target.service}/logs?project=${encodeURIComponent(source.target.project)}`}>Open original logs in Google Cloud</a>
+    </> : <p role="status">{containerLogs?.status === "not_configured"
+      ? "This service needs an approved container log view." : "Container log records are unavailable."}</p>}
+  </>;
   if (requests.status !== "available") return <p role="status">Cloud Run request data is unavailable for this service.</p>;
   const rows = requests.requests;
   const failures = rows.filter(request => request.status >= 500);
@@ -226,8 +259,15 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
   }
 
   const durations = rows.flatMap(row => row.durationMs === null ? [] : [row.durationMs]);
+  const sampled = view === "traces" ? rows.filter(row => row.sampledTraceId) : [];
   return <>
-    {view === "traces" && <p className="muted">This connection supplies request logs. Connect application spans to see a distributed trace waterfall.</p>}
+    {view === "traces" && <>
+      <h3>Cloud Run trace references</h3>
+      <p className="muted">This connection supplies request logs. Connect application spans to see a distributed trace waterfall.</p>
+      <a href={`https://console.cloud.google.com/traces/list?project=${encodeURIComponent(source.target.project)}`}>Open Trace Explorer</a>
+      {sampled.length ? <CloudRunRequestList rows={sampled} />
+        : <p>No sampled trace references in the returned request logs for this time range.</p>}
+    </>}
     <div className="project-observation-metrics">
       <div><span>Requests in sample</span><strong>{rows.length}</strong></div>
       <div><span>HTTP 5xx in sample</span><strong>{failures.length}</strong></div>
@@ -238,4 +278,19 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
       failedLabel="HTTP 5xx" neutralLabel="Other responses"
       link={{ href: cloudRunMonitorHref(source.target.id), label: "View requests" }} />
   </>;
+}
+
+
+function CloudRunRequestList({ rows }: { rows: CloudRunRequest[] }) {
+  return <ul className="list project-observation-list">{rows.slice(0, 30).map(row => (
+    <li className="alert-card" key={row.id}>
+      <span className={`pill ${row.status >= 500 ? "critical" : row.status >= 400 ? "warning" : "info"}`}>HTTP {row.status}</span>
+      <div>
+        <strong>{row.method ? `${row.method} request` : "Request"}</strong>
+        <p>{row.revision} · <time dateTime={row.timestamp}>{formatCentralDateTime(row.timestamp)}</time>
+          {row.durationMs !== null && ` · ${formatDuration(row.durationMs)}`}</p>
+        {row.sampledTraceId && <small><code>{row.sampledTraceId}</code></small>}
+      </div>
+    </li>
+  ))}</ul>;
 }

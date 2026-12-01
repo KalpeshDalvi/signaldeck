@@ -9,7 +9,7 @@ export type ProjectArchiveScope = {
   labDashboard?: URL;
 };
 type ProjectIncident = IncidentHistoryEntry & { investigation_id: string | null };
-type ProjectInvestigation = Pick<ArchivedInvestigation, "id" | "incident_at" | "impacted_service" | "environment" | "status"> & {
+export type ProjectInvestigation = Pick<ArchivedInvestigation, "id" | "incident_at" | "impacted_service" | "environment" | "status"> & {
   has_verified_mechanism: boolean;
   finding: string | null;
 };

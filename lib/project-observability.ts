@@ -1,9 +1,9 @@
-import { readCloudRunRequests } from "./cloud-run-monitor";
+import { readCloudRunContainerLogs, readCloudRunRequests } from "./cloud-run-monitor";
 import { readProjectArchive, type AlertSource } from "./project-alerts";
 import { getReadApiIdentityToken } from "./read-api-auth";
 import type { TelemetryRecord } from "./telemetry";
 
-export type ProjectView = "overview" | "incidents" | "correlation" | "traces";
+export type ProjectView = "overview" | "incidents" | "correlation" | "traces" | "logs";
 type Lab = Extract<AlertSource, { kind: "archive" }>;
 type CloudRun = Extract<AlertSource, { kind: "cloud-run" }>;
 type Spans =
@@ -21,6 +21,7 @@ export type ProjectObservation =
       kind: "cloud-run";
       source: CloudRun;
       requests: Awaited<ReturnType<typeof readCloudRunRequests>>;
+      containerLogs: Awaited<ReturnType<typeof readCloudRunContainerLogs>> | null;
     };
 
 export const projectTraceRanges = [
@@ -93,12 +94,16 @@ export async function readProjectObservations(sources: AlertSource[], view: Proj
   for (let offset = 0; offset < sources.length; offset += 5) {
     const batch = sources.slice(offset, offset + 5).map(async (source): Promise<ProjectObservation> => {
       if (source.kind === "cloud-run") {
-        const requests = await readCloudRunRequests(source.target, { errorsOnly: view === "incidents" || view === "correlation" });
-        return { kind: source.kind, source, requests };
+        const [requests, containerLogs] = await Promise.all([
+          readCloudRunRequests(source.target, { errorsOnly: view === "incidents" || view === "correlation",
+            minutes: view === "logs" || view === "traces" ? minutes : 1440 }),
+          view === "logs" ? readCloudRunContainerLogs(source.target, minutes) : null,
+        ]);
+        return { kind: source.kind, source, requests, containerLogs };
       }
       const [spans, archive] = await Promise.all([
-        view === "incidents" ? null : readProjectSpans(source, minutes),
-        view === "traces" || view === "correlation" ? null : readProjectArchive(source),
+        view === "incidents" || view === "logs" ? null : readProjectSpans(source, minutes),
+        view === "traces" || view === "correlation" || view === "logs" ? null : readProjectArchive(source),
       ]);
       return { kind: source.kind, source, spans, archive };
     });
