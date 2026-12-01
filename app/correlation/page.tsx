@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ProjectObservability, type ProjectViewParams } from "@/components/ProjectObservability";
+import { alertSources } from "@/lib/project-alerts";
 import { PageHeader } from "@/components/AppShell";
 import { CorrelationAnalysis, NetworkInvestigationSummary } from "@/components/NetworkInvestigationSummary";
 import { clusterIncidentCandidates } from "@/lib/multi-incident";
@@ -7,8 +9,10 @@ import { investigateRootCause } from "@/lib/root-cause-investigation";
 import { findGkeDeploymentChanges } from "@/lib/gke-audit-investigation";
 import { readTelemetryCoverage } from "@/lib/telemetry";
 export const dynamic="force-dynamic";
-export default async function CorrelationPage({searchParams}:{searchParams:Promise<{minutes?:string;at?:string;deployment?:string}>}){
+export default async function CorrelationPage({searchParams}:{searchParams:Promise<ProjectViewParams & {at?:string;deployment?:string}>}){
  const params=await searchParams;
+ const sources = alertSources();
+ if (sources.length) return <ProjectObservability view="correlation" sources={sources} params={params} />;
  const requested=Number(params.minutes);
  const minutes=( [15,60,360,1440,10080].includes(requested)?requested:60 ) as 15|60|360|1440|10080;
  const historical=params.at?historicalInvestigationWindow(params.at):null;

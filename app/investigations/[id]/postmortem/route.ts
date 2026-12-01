@@ -1,11 +1,14 @@
+import { getProjectInvestigation } from "@/lib/project-history";
 import { getArchivedInvestigation } from "@/lib/investigation-archive";
 import { investigationPostmortem } from "@/lib/investigation-postmortem";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const result = await getArchivedInvestigation(id);
+  const scopes = new URL(request.url).searchParams.getAll("workspace");
+  const result = scopes.length > 1 ? { status: "not_found" as const, data: null } :
+    scopes.length === 1 ? await getProjectInvestigation(scopes[0], id) : await getArchivedInvestigation(id);
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
   if (result.status !== "ok") {
     const missing = result.status === "not_found";

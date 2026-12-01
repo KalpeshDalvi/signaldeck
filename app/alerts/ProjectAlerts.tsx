@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/AppShell";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { groupAlertProjects, readProjectAlerts, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
 import { formatCentralDateTime } from "@/lib/time";
+import { listEndpointInvestigations, projectArchiveScopes, projectInvestigationHref } from "@/lib/project-history";
 
 export function ProjectAlerts({ sources, project }: { sources: AlertSource[]; project?: string | string[] }) {
   const projects = groupAlertProjects(sources);
@@ -16,6 +17,11 @@ export function ProjectAlerts({ sources, project }: { sources: AlertSource[]; pr
         options={projects.map(({ id, label, description, searchText }) => ({ id, label, description, searchText }))}
         selectedIds={selection.selectedIds} />
     </PageHeader>
+    {process.env.SIGNALDECK_PROJECT_ENDPOINTS_ENABLED === "true" &&
+      projectArchiveScopes(selection.projects).filter(scope => !scope.labDashboard).map(scope =>
+        <Suspense key={scope.workspace} fallback={<p role="status">Loading endpoint incidents…</p>}>
+          <EndpointAlerts workspace={scope.workspace} label={scope.label} />
+        </Suspense>)}
     <Suspense key={selection.selectedIds.join(",")} fallback={<p role="status">Loading alerts…</p>}>
       <ProjectAlertList sources={selection.projects.flatMap(project => project.sources)} />
     </Suspense>
@@ -59,5 +65,28 @@ async function ProjectAlertList({ sources }: { sources: AlertSource[] }) {
     ) : unavailable.length < sources.length ? (
       <div className="empty-state"><h3>No alerts in the available results</h3></div>
     ) : null}
+  </section>;
+}
+
+
+async function EndpointAlerts({ workspace, label }: { workspace: string; label: string }) {
+  const result = await listEndpointInvestigations(workspace);
+  return <section className="panel" aria-labelledby={`endpoint-alerts-${workspace}`}>
+    <div className="panel-title">
+      <h2 id={`endpoint-alerts-${workspace}`}>Public endpoint alerts · {label}</h2>
+    </div>
+    {result.status !== "ok" ? <p role="status">Endpoint alerts are unavailable.</p>
+      : result.data.investigations.length === 0 ? <p>No public endpoint incidents recorded.</p>
+        : <ul className="list incident-alert-list">{result.data.investigations.map(item =>
+          <li className="alert-card" key={item.id}>
+            <span className={`pill ${item.status === "resolved" ? "healthy" : "critical"}`}>
+              {item.status === "resolved" ? "Recovered" : "Endpoint failure"}
+            </span>
+            <div><strong>{item.impacted_service ?? label}</strong>
+              <p>{item.finding ?? "The endpoint check failed. Cause under investigation."}</p>
+              <time dateTime={item.incident_at}>{formatCentralDateTime(item.incident_at)}</time>
+            </div>
+            <Link href={projectInvestigationHref(workspace, item.id)} prefetch={false}>Review endpoint RCA</Link>
+          </li>)}</ul>}
   </section>;
 }

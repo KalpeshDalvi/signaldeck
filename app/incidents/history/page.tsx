@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ProjectHistory } from "@/components/ProjectHistory";
+import { alertSources } from "@/lib/project-alerts";
 import { PageHeader } from "@/components/AppShell";
 import { CountMix } from "@/components/TelemetryVisuals";
 import { INCIDENT_HISTORY_LIMIT, listIncidentHistory } from "@/lib/incidents";
@@ -7,7 +9,9 @@ import "../incidents.css";
 
 export const dynamic = "force-dynamic";
 
-export default async function IncidentHistoryPage() {
+export default async function IncidentHistoryPage({ searchParams }: { searchParams: Promise<{ project?: string | string[] }> }) {
+  const sources = alertSources();
+  if (sources.length) return <ProjectHistory sources={sources} project={(await searchParams).project} page="incidents" />;
   const incidents = await listIncidentHistory().catch(() => null);
 
   return <>

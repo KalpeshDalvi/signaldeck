@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { ProjectObservability, type ProjectViewParams } from "@/components/ProjectObservability";
+import { alertSources } from "@/lib/project-alerts";
 import { PageHeader } from "@/components/AppShell";
 import { formatDuration } from "@/lib/analytics";
 import { correlateDeployments } from "@/lib/change-correlation";
@@ -42,7 +44,9 @@ async function SavedInvestigationRows({ request }: { request: ReturnType<typeof 
   </ul>;
 }
 
-export default async function IncidentsPage(){
+export default async function IncidentsPage({ searchParams }: { searchParams: Promise<ProjectViewParams> }) {
+ const sources = alertSources();
+ if (sources.length) return <ProjectObservability view="incidents" sources={sources} params={await searchParams} />;
  const savedInvestigations = listArchivedInvestigations(6);
  const records = await readTelemetry(500);
  const observedCandidates = clusterIncidentCandidates(records);

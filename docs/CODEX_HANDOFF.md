@@ -2,6 +2,20 @@
 
 **Latest verified checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
 
+## 2026-11-30 Central production archive checkpoint
+
+**Verified live, read-only.** Spacical Interiors was ready with 100% of traffic on `spacical-interiors-00002-cs5`. Its approved request-log view returned four HTTP 5xx responses over seven days. Two 502 responses occurred on November 28 and two 500 responses on November 25. The entries contained no recognized Cloud Run failure diagnostic. The two November 25 requests completed in 49–64 ms and had same-instance syntax errors during their request intervals. Both November 28 requests took about 301 seconds against a 300-second revision timeout, with same-instance type errors around 1.1 seconds after they started. The nearby error records lack exact request trace links. These observations leave the historical cause and outage duration unresolved. The deployed request view covers request entries. Nearby application errors were checked separately by the operator.
+
+**Implemented and verified locally.** The project-scoped incident history, saved RCA endpoints and Cloud Run capture job are in [PR #27](https://github.com/KalpeshDalvi/signaldeck/pull/27). A standalone build and the disposable PostgreSQL browser scenario verified request capture, replay, workspace authorization, the project picker, saved RCA and postmortem retrieval, and durability after a dashboard restart. It also verified that fixture startup evidence can establish an observed mechanism while a generic 5xx leaves that field unverified.
+
+**Pending live release.** Migration 010, the capture target and schedule, and the production dashboard and private reader revisions require explicit release approval. Confirm IAP audience and listed workspace access before promotion. [Release procedure](product-architecture-and-release.md#production-incident-history-and-cloud-run-rca)
+
+## Public endpoint case added after the Spacical report
+
+The public URL showed an IAP OAuth credentials error while Cloud Run could still report ready. Read-only audit checks showed a successful direct-IAP enablement and a later Spacical service update where the IAP annotation was absent. The public endpoint later returned HTTP 200. The actual customer-visible outage timing remains unknown. [Evidence and release checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7295820265)
+
+The branch adds an HTTPS probe to the investigator image, durable endpoint incidents and recovery through migration 011, project-scoped RCA alerts, and sampled availability and timing metrics. The fixture returns a documented IAP 502 on the public route while its backend stays healthy. No shared migrations or live schedules were applied. External paging and automatic initiating-change correlation remain open. [Endpoint release procedure](product-architecture-and-release.md#public-endpoint-outage-detection)
+
 ## 1. End goal and scope
 
 SignalDeck is an incident-first cloud/SRE investigation platform. It should be the place an on-call engineer opens when something breaks. It must:
@@ -276,6 +290,12 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - The production Alerts candidate replaces individual project buttons with a searchable picker. It supports one or several configured projects and retains the selected IDs in the Alerts URL. Existing single-service links resolve to their containing project.
 - The dashboard groups Cloud Run services by GCP project while preserving the Lab archive as a separate scope. Each Cloud Run alert identifies the source application and GCP project. The picker selects from sources the deployment has configured.
 - The local production build and disposable Chromium drill passed, including project grouping, search by service and project ID, multi-select, reset, mobile width, keyboard Escape, unknown-project rejection, and the server-error drilldown. Merge and dashboard rollout await explicit approval.
+
+### Project monitoring views candidate · November 30, 2026 Central
+
+- Read-only production checks found Overview, Incidents, and Correlation were using Lab-only readers. The production Traces request returned HTTP 500 on an empty trace sample. Signed-in Lab Traces had span data in the 24-hour view.
+- The candidate adds scoped data and charts to the four production views and preserves the project filter across them. Lab uses saved investigations and a bounded span projection. Spacical uses its existing request logs. Distributed Spacical tracing requires application instrumentation. The legacy Traces view now handles an empty selection.
+- Disposable PostgreSQL and Chromium verified the reader projection, denial with the wrong credential, cross-workspace exclusion, safe span fields, both data sources, cross-view filtering, a failed path to the trace waterfall, and the empty and unavailable cases. Merge and rollout of the reader and production dashboard await approval, including the dedicated trace-feed secret. No migration is needed.
 
 ## 6. Acceptance criteria and work after the immediate blocker
 

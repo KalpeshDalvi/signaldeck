@@ -1,11 +1,15 @@
 import Link from "next/link";
+import { ProjectHistory } from "@/components/ProjectHistory";
+import { alertSources } from "@/lib/project-alerts";
 import { PageHeader } from "@/components/AppShell";
 import { CountMix } from "@/components/TelemetryVisuals";
 import { listArchivedInvestigations } from "@/lib/investigation-archive";
 import { formatCentralDateTime } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
-export default async function InvestigationsPage() {
+export default async function InvestigationsPage({ searchParams }: { searchParams: Promise<{ project?: string | string[] }> }) {
+  const sources = alertSources();
+  if (sources.length) return <ProjectHistory sources={sources} project={(await searchParams).project} page="investigations" />;
   const result = await listArchivedInvestigations();
   const investigations = result.status === "ok" ? result.data.investigations : [];
   return <>

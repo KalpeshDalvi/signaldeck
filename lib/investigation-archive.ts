@@ -18,6 +18,8 @@ export type ArchivedInvestigation = {
   limitations: string | null;
   created_at: string;
   updated_at: string;
+  detected_at?: string | null;
+  restored_at?: string | null;
 };
 export type ArchivedEvidence = {
   id: string;

@@ -1,15 +1,20 @@
 import Link from "next/link";
+import { ProjectObservability, type ProjectViewParams } from "@/components/ProjectObservability";
+import { alertSources } from "@/lib/project-alerts";
 import { PageHeader } from "@/components/AppShell";
+import { TraceWaterfall } from "@/components/TraceWaterfall";
 import { CountMix } from "@/components/TelemetryVisuals";
 import { formatDuration } from "@/lib/analytics";
 import { readTelemetry } from "@/lib/telemetry";
-import { bottleneckFinding, buildTraceSummaries, spanOperation } from "@/lib/trace-analysis";
+import { buildTraceSummaries, spanOperation } from "@/lib/trace-analysis";
 import "./traces.css";
 
 export const dynamic = "force-dynamic";
 
-export default async function Traces({ searchParams }: { searchParams: Promise<{ trace?: string; service?: string; errors?: string; minutes?: string }> }) {
+export default async function Traces({ searchParams }: { searchParams: Promise<ProjectViewParams & { service?: string; errors?: string }> }) {
   const params = await searchParams;
+  const sources = alertSources();
+  if (sources.length) return <ProjectObservability view="traces" sources={sources} params={params} />;
   const allowedRanges = [15, 60, 360, 1440, 10080];
   const minutes = allowedRanges.includes(Number(params.minutes)) ? Number(params.minutes) : 60;
   const spans = await readTelemetry(500, "trace", undefined, "applications", { minutes, service: params.service, errorsOnly: params.errors === "1" });
@@ -85,42 +90,8 @@ export default async function Traces({ searchParams }: { searchParams: Promise<{
         </div>
       </article>
 
-      <section>
-        <article className="panel">
-          <div className="panel-title">
-            <div><h2>{selected.root?.message ?? "Distributed trace"}</h2><p>{selected.traceId}</p></div>
-            <strong>{formatDuration(selected.durationMs)}</strong>
-          </div>
-
-          <div className="trace-summary-grid">
-            <div><span>Services</span><strong>{selected.serviceCount}</strong></div>
-            <div><span>Spans</span><strong>{selected.spans.length}</strong></div>
-            <div><span>Errors</span><strong className={selected.errorCount ? "bad-text" : "good-text"}>{selected.errorCount}</strong></div>
-            <div><span>Started</span><strong>{new Date(selected.startedAt).toLocaleTimeString()}</strong></div>
-          </div>
-
-          <div className="waterfall">
-            <div className="waterfall-head"><span>Operation</span><span>Timeline</span><span>Duration</span></div>
-            {selected.spans.map((span, index) => {
-              const isError = (span.status_code ?? 0) >= 500 || span.severity?.toUpperCase() === "ERROR";
-              return <div className="waterfall-row" key={span.id ?? span.span_id ?? `${span.observed_at}-${index}`}>
-                <div className="span-label" style={{ paddingLeft: `${Math.min(span.depth, 6) * 14}px` }}>
-                  <strong>{spanOperation(span)}</strong>
-                  <small>{span.service_name} · {span.dependencyType}{span.parent_span_id ? ` · child of ${span.parent_span_id.slice(0, 8)}` : " · root"}</small>
-                </div>
-                <div className="span-track" title={`${spanOperation(span)}: ${formatDuration(span.duration_ms ?? 0)}`}>
-                  <div className={`span-bar ${span.dependencyType} ${isError ? "error" : ""}`} style={{ left: `${span.offsetPct}%`, width: `${span.widthPct}%` }} />
-                </div>
-                <div className="span-duration">{formatDuration(span.duration_ms ?? 0)}</div>
-              </div>;
-            })}
-          </div>
-
-          <div className="bottleneck-card">
-            <span>Evidence-based bottleneck</span>
-            <p>{bottleneckFinding(selected)}</p>
-          </div>
-        </article>
+      {selected ? <section>
+        <TraceWaterfall trace={selected} />
 
         {selected.bottleneck ? <article className="panel trace-attrs">
           <div className="panel-title"><div><h2>Slowest dependency context</h2><p>{selected.bottleneck.service_name} · {spanOperation(selected.bottleneck)}</p></div><span className="pill info">{selected.bottleneck.dependencyType}</span></div>
@@ -129,7 +100,10 @@ export default async function Traces({ searchParams }: { searchParams: Promise<{
           <div className="cluster-stat"><span>Status</span><strong>{selected.bottleneck.status_code ?? selected.bottleneck.severity ?? "—"}</strong></div>
           <pre className="attributes">{JSON.stringify(selected.bottleneck.attributes, null, 2)}</pre>
         </article> : null}
-      </section>
+      </section> : <article className="panel empty-state">
+        <h2>No matching traces</h2>
+        <p>Change the service filter or time range to check another sample.</p>
+      </article>}
     </div>
   </>;
 }

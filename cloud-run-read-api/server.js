@@ -8,7 +8,19 @@ const port = Number(process.env.PORT || 8080);
 const workspace = process.env.SIGNALDECK_WORKSPACE_ID;
 const key = process.env.SIGNALDECK_READ_KEY;
 const alertFeedKey = process.env.SIGNALDECK_ALERT_FEED_KEY;
+const projectSpansKey = process.env.SIGNALDECK_PROJECT_SPANS_KEY;
 if (alertFeedKey && alertFeedKey === key) throw new Error("Alert feed requires a distinct read key");
+if (projectSpansKey && (projectSpansKey === key || projectSpansKey === alertFeedKey)) {
+  throw new Error("Project spans require a distinct read key");
+}
+const projectArchiveKey = process.env.SIGNALDECK_PROJECT_ARCHIVE_KEY;
+const archiveWorkspaces = new Set((process.env.SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES ?? "")
+  .split(",").map(value => value.trim()).filter(Boolean));
+if (projectArchiveKey && ([key, alertFeedKey, projectSpansKey].includes(projectArchiveKey) ||
+    !archiveWorkspaces.size || archiveWorkspaces.size > 30 ||
+    [...archiveWorkspaces].some(value => !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)))) {
+  throw new Error("Project archive requires a distinct key and an explicit workspace allowlist");
+}
 const pool = new pg.Pool({
   host: process.env.PGHOST, database: process.env.PGDATABASE,
   user: process.env.PGUSER, password: process.env.PGPASSWORD,
@@ -45,6 +57,114 @@ function queryWindow(url, minutes) {
   return { from: new Date(now - minutes * 60_000).toISOString(), to: new Date(now).toISOString() };
 }
 
+const projectInvestigationPath = "/v1/project-investigations";
+const projectIncidentPath = "/v1/project-incidents";
+const projectAvailabilityPath = "/v1/project-availability";
+async function readProjectArchive(url, req, res) {
+  if (!projectArchiveKey) return send(res, 404, { error: "not_found" });
+  if (!authorized(req.headers.authorization, projectArchiveKey)) return send(res, 401, { error: "unauthorized" });
+  if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
+  const selected = url.searchParams.getAll("workspace");
+  if (selected.length !== 1 || !archiveWorkspaces.has(selected[0])) {
+    return send(res, 404, { error: "not_found" });
+  }
+  const scope = selected[0];
+  if (url.pathname === projectIncidentPath) {
+    const results = await pool.query(
+      `SELECT i.id, i.title, i.environment, i.severity, i.status, i.owner, i.updated_at,
+              (SELECT l.investigation_id FROM public.incident_investigation_links l
+               WHERE l.workspace_id = i.workspace_id AND l.incident_id = i.id
+               ORDER BY l.investigation_id LIMIT 1) AS investigation_id
+       FROM public.incidents i
+       WHERE i.workspace_id = $1
+       ORDER BY i.updated_at DESC, i.id DESC LIMIT 30`, [scope]
+    );
+    return send(res, 200, { workspace_id: scope, incidents: results.rows });
+  }
+  if (url.pathname === projectAvailabilityPath) {
+    const result = await pool.query(
+      `WITH samples AS (
+         SELECT endpoint_url, sum(healthy)::int AS healthy, sum(samples)::int AS samples
+         FROM public.endpoint_daily_samples WHERE workspace_id = $1
+           AND day >= (statement_timestamp() AT TIME ZONE 'America/Chicago')::date - 29
+         GROUP BY endpoint_url
+       ), timing AS (
+         SELECT split_part(i.incident_key, ':', 2) AS endpoint_id,
+           count(*)::int AS incidents, count(e.resolved_at)::int AS resolved_incidents,
+           avg(extract(epoch FROM (i.created_at - i.incident_at)))::float8 AS mttd_seconds,
+           avg(extract(epoch FROM (e.resolved_at - i.incident_at)))::float8 AS mttr_seconds
+         FROM public.investigations i
+         JOIN public.incident_investigation_links l ON l.investigation_id = i.id AND l.workspace_id = i.workspace_id
+         JOIN public.incidents e ON e.id = l.incident_id AND e.workspace_id = l.workspace_id
+         WHERE i.workspace_id = $1 AND i.incident_key LIKE 'endpoint:%'
+           AND i.incident_at >= ((((statement_timestamp() AT TIME ZONE 'America/Chicago')::date - 29)::timestamp) AT TIME ZONE 'America/Chicago')
+         GROUP BY endpoint_id
+       )
+       SELECT m.endpoint_url, m.service_name, m.availability_target::float8, m.last_probe_at, m.last_diagnostic,
+         COALESCE(s.healthy, 0) AS healthy, COALESCE(s.samples, 0) AS samples,
+         COALESCE(t.incidents, 0) AS incidents, COALESCE(t.resolved_incidents, 0) AS resolved_incidents,
+         t.mttd_seconds, t.mttr_seconds
+       FROM public.endpoint_monitors m LEFT JOIN samples s ON m.endpoint_url = s.endpoint_url
+       LEFT JOIN timing t ON t.endpoint_id = encode(sha256(convert_to(m.endpoint_url, 'UTF8')), 'hex')
+       WHERE m.workspace_id = $1 ORDER BY m.endpoint_url LIMIT 30`, [scope]
+    );
+    return send(res, 200, { workspace_id: scope, endpoints: result.rows });
+  }
+  if (url.pathname === projectInvestigationPath) {
+    const endpointsOnly = url.searchParams.get("origin") === "endpoint";
+    const results = await pool.query(
+      `SELECT id, incident_at, environment, impacted_service, status,
+              verified_mechanism IS NOT NULL AS has_verified_mechanism,
+              CASE WHEN $2 THEN verified_mechanism END AS finding
+       FROM public.investigations
+       WHERE workspace_id = $1 AND (NOT $2 OR incident_key LIKE 'endpoint:%')
+       ORDER BY incident_at DESC, id DESC LIMIT 30`, [scope, endpointsOnly]
+    );
+    return send(res, 200, { workspace_id: scope, investigations: results.rows });
+  }
+  const id = url.pathname.slice(projectInvestigationPath.length + 1);
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) return send(res, 404, { error: "not_found" });
+
+  const result = await pool.query(
+    `SELECT id, incident_key, incident_at, environment, impacted_service, suspected_dependency,
+            status, hypothesis, verified_mechanism, initiating_change, initiating_actor,
+            immediate_recovery, recurrence_prevention, verification_plan, limitations, created_at, updated_at,
+            CASE WHEN i.incident_key LIKE 'endpoint:%' THEN i.created_at END AS detected_at,
+            CASE WHEN i.incident_key LIKE 'endpoint:%' THEN (
+              SELECT e.resolved_at FROM public.incident_investigation_links l
+              JOIN public.incidents e ON e.id = l.incident_id AND e.workspace_id = l.workspace_id
+              WHERE l.investigation_id = i.id AND l.workspace_id = i.workspace_id
+            ) END AS restored_at
+     FROM public.investigations i WHERE workspace_id = $1 AND id = $2`, [scope, id]
+  );
+  if (!result.rowCount) return send(res, 404, { error: "not_found" });
+  const evidence = await pool.query(
+    `SELECT id, source_event_id, source_event_at, captured_at, resource_name,
+            CASE WHEN payload->>'provider' = 'cloud_run' THEN 'cloud_run_request'
+                 WHEN payload->>'provider' = 'endpoint_probe' THEN 'endpoint_probe'
+                 ELSE source_type END AS source_type,
+            CASE WHEN payload->>'provider' = 'cloud_run'
+                 THEN 'Cloud Run request returned HTTP ' || (payload->>'status_code')
+                 WHEN payload->>'provider' = 'endpoint_probe' THEN summary
+                 ELSE 'Preserved source record' END AS summary,
+            CASE WHEN payload->>'provider' = 'cloud_run' THEN jsonb_strip_nulls(jsonb_build_object(
+              'project', payload->'project', 'region', payload->'region', 'service', payload->'service',
+              'revision', payload->'revision', 'provider_insert_id', payload->'provider_insert_id',
+              'log_name', payload->'log_name', 'status_code', payload->'status_code', 'diagnostic', payload->'diagnostic'
+            )) WHEN payload->>'provider' = 'endpoint_probe' THEN jsonb_strip_nulls(jsonb_build_object(
+              'status_code', payload->'status_code', 'diagnostic', payload->'diagnostic',
+              'duration_ms', payload->'duration_ms'
+            )) ELSE jsonb_strip_nulls(jsonb_build_object(
+              'trace_id', payload->'trace_id', 'span_id', payload->'span_id', 'status_code', payload->'status_code',
+              'desired_replicas', payload->'desired_replicas', 'ready_replicas', payload->'ready_replicas'
+            )) END AS payload
+     FROM public.investigation_evidence
+     WHERE workspace_id = $1 AND investigation_id = $2
+     ORDER BY source_event_at ASC NULLS LAST, id ASC LIMIT 200`, [scope, id]
+  );
+  return send(res, 200, { workspace_id: scope, investigation: result.rows[0], evidence: evidence.rows });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -61,6 +181,48 @@ const server = http.createServer(async (req, res) => {
       );
       return send(res, 200, { workspace_id: workspace, alerts: result.rows });
     }
+    if (url.pathname === "/v1/project-spans") {
+      if (!projectSpansKey) return send(res, 404, { error: "not_found" });
+      if (!authorized(req.headers.authorization, projectSpansKey)) return send(res, 401, { error: "unauthorized" });
+      if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
+      const minutes = Number(url.searchParams.get("minutes") ?? "1440");
+      if (![15, 60, 360, 1440, 10080].includes(minutes)) return send(res, 400, { error: "invalid_time_range" });
+      const now = Date.now();
+      // Projected span metadata preserves lineage without exposing logs, paths, arbitrary attributes or payloads.
+      const result = await pool.query(
+        `WITH recent AS MATERIALIZED (
+           SELECT trace_id, observed_at
+           FROM public.telemetry_events
+           WHERE workspace_id = $1 AND signal_type = 'trace'
+             AND observed_at BETWEEN $2::timestamptz AND $3::timestamptz
+             AND trace_id ~ '^[0-9a-fA-F]{32}$' AND span_id ~ '^[0-9a-fA-F]{16}$'
+             AND message !~* '(healthz|readyz|livez|/health)([/?[:space:]]|$)'
+           ORDER BY observed_at DESC, id DESC LIMIT 750
+         ), selected AS (
+           SELECT trace_id, MAX(observed_at) AS latest FROM recent
+           GROUP BY trace_id ORDER BY latest DESC, trace_id LIMIT 50
+         )
+         SELECT t.id, t.trace_id, t.span_id,
+                CASE WHEN t.parent_span_id ~ '^[0-9a-fA-F]{16}$' THEN t.parent_span_id END AS parent_span_id,
+                CASE WHEN t.service_name ~ '^[a-zA-Z0-9_.:-]{1,128}$' THEN t.service_name ELSE 'unknown' END AS service_name,
+                CASE WHEN t.environment ~ '^[a-zA-Z0-9_.:-]{1,128}$' THEN t.environment ELSE 'unknown' END AS environment,
+                t.observed_at, t.duration_ms, t.status_code,
+                COALESCE(t.status_code >= 500, false) OR upper(coalesce(t.severity,'')) = 'ERROR' AS failed,
+                CASE WHEN COALESCE(t.attributes->>'http.request.method',t.attributes->>'http.method')
+                     IN ('GET','POST','PUT','DELETE','PATCH','OPTIONS','HEAD','CONNECT','TRACE')
+                     THEN COALESCE(t.attributes->>'http.request.method',t.attributes->>'http.method') END AS method
+         FROM selected JOIN public.telemetry_events t ON t.trace_id = selected.trace_id
+         WHERE t.workspace_id = $1 AND t.signal_type = 'trace'
+           AND t.observed_at BETWEEN $2::timestamptz AND $3::timestamptz
+           AND t.span_id ~ '^[0-9a-fA-F]{16}$'
+         ORDER BY selected.latest DESC, t.observed_at ASC, t.id ASC LIMIT 500`,
+        [workspace, new Date(now - minutes * 60_000).toISOString(), new Date(now).toISOString()]
+      );
+      return send(res, 200, { workspace_id: workspace, spans: result.rows });
+    }
+    if (url.pathname === projectIncidentPath || url.pathname === projectAvailabilityPath ||
+        url.pathname === projectInvestigationPath ||
+        url.pathname.startsWith(projectInvestigationPath + "/")) return await readProjectArchive(url, req, res);
     if (!authorized(req.headers.authorization)) return send(res, 401, { error: "unauthorized" });
     if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
     if (url.pathname === "/ready") { await pool.query("SELECT 1"); return send(res, 200, { status: "ready" }); }

@@ -71,6 +71,10 @@ jobs:
           node --check cloud-run-ingest/investigation-archive.js
           node --check cloud-run-read-api/server.js
           node --check cloud-run-investigator/job.js
+          node --check cloud-run-investigator/capture-cloud-run.js
+          node --check cloud-run-investigator/cloud-run-capture.js
+          node --check cloud-run-investigator/probe-endpoint.js
+          node --check cloud-run-investigator/endpoint-probe.js
           node --check cloud-run-investigator/core.js
           node --check cloud-run-investigator/ai-analyst.js
       - name: Run archive tests

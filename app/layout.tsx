@@ -5,7 +5,7 @@ import "./pod-details.css";
 import "./interface.css";
 import "./visuals.css";
 import { AppShell } from "@/components/AppShell";
-import { cloudRunMonitorTargets } from "@/lib/cloud-run-monitor";
+import { alertSources } from "@/lib/project-alerts";
 
 export const metadata: Metadata = {
   title: "SignalDeck",
@@ -13,10 +13,11 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const apps = new Set(cloudRunMonitorTargets().map(target => target.app));
+  const sources = alertSources();
+  const apps = new Set(sources.map(source => source.label));
   const workspace = apps.size ? {
-    name: apps.size === 1 ? [...apps][0] : "Cloud Run workspace",
-    context: "Cloud Run · Pilot",
+    name: apps.size === 1 ? [...apps][0] : "SignalDeck workspace",
+    context: "Project monitoring",
   } : undefined;
-  return <html lang="en"><body><AppShell workspace={workspace}>{children}</AppShell></body></html>;
+  return <html lang="en"><body><AppShell workspace={workspace} projectScope={sources.length > 0}>{children}</AppShell></body></html>;
 }

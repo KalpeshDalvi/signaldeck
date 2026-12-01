@@ -2,10 +2,13 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { AlertProject } from "@/lib/project-alerts";
+import "./project-picker.css";
 
 type ProjectOption = Pick<AlertProject, "id" | "label" | "description" | "searchText">;
 
-export function ProjectPicker({ options, selectedIds }: { options: ProjectOption[]; selectedIds: string[] }) {
+export function ProjectPicker({ options, selectedIds, action = "/alerts", minutes }: {
+  options: ProjectOption[]; selectedIds: string[]; action?: string; minutes?: number;
+}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<string[]>([]);
@@ -55,7 +58,7 @@ export function ProjectPicker({ options, selectedIds }: { options: ProjectOption
       <strong title={label}>{label}</strong>
       <span className="project-picker-chevron" aria-hidden="true" />
     </button>
-    {open && <form action="/alerts" method="get" className="project-picker-panel" id={panelId} aria-label="Project filter">
+    {open && <form action={action} method="get" className="project-picker-panel" id={panelId} aria-label="Project filter">
       <input type="search" ref={search} value={query} onChange={event => setQuery(event.target.value)}
         placeholder="Search projects" aria-label="Search projects" />
       <button className="project-picker-all" type="button" aria-pressed={draft.length === 0} onClick={() => setDraft([])}>
@@ -69,6 +72,7 @@ export function ProjectPicker({ options, selectedIds }: { options: ProjectOption
         </label>)}
         {matching.length === 0 && <p className="muted" role="status">No matching projects.</p>}
       </div>
+      {minutes !== undefined && <input type="hidden" name="minutes" value={minutes} />}
       {options.filter(option => draft.includes(option.id)).map(option => (
         <input type="hidden" key={option.id} name="project" value={option.id} />
       ))}
