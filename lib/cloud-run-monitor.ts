@@ -5,7 +5,7 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 const readAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/logging.read"] });
 const resourceName = /^[a-z][a-z0-9-]{0,62}$/;
 const workspaceName = /^[a-z0-9][a-z0-9_-]{0,62}$/;
-const fieldMask = "nextPageToken,entries(insertId,logName,timestamp,resource(type,labels),httpRequest(status,latency))";
+const fieldMask = "nextPageToken,entries(insertId,logName,timestamp,trace,traceSampled,resource(type,labels),httpRequest(status,latency,requestMethod))";
 
 export type CloudRunTarget = {
   id: string;
@@ -14,34 +14,45 @@ export type CloudRunTarget = {
   region: string;
   service: string;
   logView?: string;
+  containerLogView?: string;
   archiveWorkspace?: string;
 };
-type CloudRunRequest = { id: string; timestamp: string; revision: string; status: number; durationMs: number | null };
+export type CloudRunRequest = {
+  id: string; timestamp: string; revision: string; status: number; durationMs: number | null;
+  method?: string; sampledTraceId?: string;
+};
+const methods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"]);
 type CloudRunLogPage = {
   entries?: {
     insertId?: string;
     logName?: string;
     timestamp?: string;
+    trace?: string;
+    traceSampled?: boolean;
+    severity?: string;
     resource?: { type?: string; labels?: Record<string, unknown> };
-    httpRequest?: { status?: number; latency?: string };
+    httpRequest?: { status?: number; latency?: string; requestMethod?: string };
   }[];
   nextPageToken?: string;
 };
 
 function parseTarget(value: unknown): CloudRunTarget | null {
   if (!value || typeof value !== "object") return null;
-  const { id, app, project, region, service, logView, archiveWorkspace } = value as Record<string, unknown>;
+  const { id, app, project, region, service, logView, containerLogView, archiveWorkspace } = value as Record<string, unknown>;
   if (typeof id !== "string" || !workspaceName.test(id) ||
       typeof app !== "string" || !app.trim() || app.trim().length > 80 || /[\u0000-\u001f\u007f]/.test(app) ||
       typeof project !== "string" || !resourceName.test(project) ||
       typeof region !== "string" || !resourceName.test(region) ||
       typeof service !== "string" || !resourceName.test(service)) return null;
-  if (logView !== undefined && (typeof logView !== "string" ||
-      !logView.startsWith(`projects/${project}/`) ||
-      !/^projects\/[a-z0-9-]+\/locations\/[a-z0-9-]+\/buckets\/[A-Za-z0-9_-]+\/views\/[A-Za-z0-9_-]+$/.test(logView))) return null;
+  function validView(view: unknown): view is string | undefined {
+    return view === undefined || (typeof view === "string" &&
+      view.startsWith(`projects/${project}/`) &&
+      /^projects\/[a-z0-9-]+\/locations\/[a-z0-9-]+\/buckets\/[A-Za-z0-9_-]+\/views\/[A-Za-z0-9_-]+$/.test(view));
+  }
+  if (!validView(logView) || !validView(containerLogView) || (containerLogView && containerLogView === logView)) return null;
   if (archiveWorkspace !== undefined && (typeof archiveWorkspace !== "string" ||
       archiveWorkspace === "default" || !workspaceName.test(archiveWorkspace))) return null;
-  return { id, app: app.trim(), project, region, service, logView, ...(archiveWorkspace ? { archiveWorkspace } : {}) };
+  return { id, app: app.trim(), project, region, service, logView, ...(containerLogView ? { containerLogView } : {}), ...(archiveWorkspace ? { archiveWorkspace } : {}) };
 }
 
 export function cloudRunMonitorTargets(env: Record<string, string | undefined> = process.env): CloudRunTarget[] {
@@ -103,27 +114,24 @@ function logName(target: CloudRunTarget) {
   return `projects/${target.project}/logs/run.googleapis.com%2Frequests`;
 }
 
-function requestQuery(target: CloudRunTarget, now: Date, errorsOnly: boolean) {
-  const since = new Date(now.getTime() - WINDOW_MS);
-  return {
-    resourceNames: [target.logView ?? `projects/${target.project}`],
-    filter: [
-      'resource.type="cloud_run_revision"',
-      `resource.labels.project_id="${target.project}"`,
-      `resource.labels.location="${target.region}"`,
-      `resource.labels.service_name="${target.service}"`,
-      `logName="${logName(target)}"`,
-      ...(errorsOnly ? ["httpRequest.status >= 500", "httpRequest.status <= 599"] : []),
-      `timestamp >= "${since.toISOString()}"`,
-      `timestamp <= "${now.toISOString()}"`,
-    ].join(" AND "),
-    orderBy: "timestamp desc",
-    pageSize: PAGE_SIZE,
-  };
+function logScope(target: CloudRunTarget, now: Date, windowMs: number) {
+  return [
+    'resource.type="cloud_run_revision"',
+    `resource.labels.project_id="${target.project}"`,
+    `resource.labels.location="${target.region}"`,
+    `resource.labels.service_name="${target.service}"`,
+    `timestamp >= "${new Date(now.getTime() - windowMs).toISOString()}"`,
+    `timestamp <= "${now.toISOString()}"`,
+  ];
 }
 
-export function cloudRunRequestRows(page: CloudRunLogPage, target: CloudRunTarget, now: Date): CloudRunRequest[] {
+function logWindow(minutes: number) {
+  return [15, 60, 360, 1440, 10080].includes(minutes) ? minutes * 60_000 : WINDOW_MS;
+}
+
+export function cloudRunRequestRows(page: CloudRunLogPage, target: CloudRunTarget, now: Date, windowMs = WINDOW_MS): CloudRunRequest[] {
   const requests = new Map<string, CloudRunRequest>();
+  const tracePrefix = `projects/${target.project}/traces/`;
   for (const entry of (page.entries ?? []).slice(0, PAGE_SIZE)) {
     const labels = entry?.resource?.labels;
     const { timestamp, insertId, httpRequest } = entry ?? {};
@@ -133,47 +141,99 @@ export function cloudRunRequestRows(page: CloudRunLogPage, target: CloudRunTarge
     if (entry?.resource?.type !== "cloud_run_revision" || entry.logName !== logName(target) ||
         labels?.project_id !== target.project || labels?.location !== target.region || labels?.service_name !== target.service ||
         typeof revision !== "string" || !resourceName.test(revision) || !timestamp || !Number.isFinite(time) ||
-        time < now.getTime() - WINDOW_MS || time > now.getTime() ||
+        time < now.getTime() - windowMs || time > now.getTime() ||
         !insertId || !/^[A-Za-z0-9_.:-]{1,100}$/.test(insertId) ||
         typeof status !== "number" || !Number.isInteger(status) || status < 100 || status > 599) continue;
     const seconds = typeof httpRequest?.latency === "string" && /^\d+(\.\d{1,9})?s$/.test(httpRequest.latency)
       ? Number(httpRequest.latency.slice(0, -1)) : NaN;
     const id = `${revision}:${timestamp}:${insertId}`;
-    requests.set(id, { id, timestamp, revision, status, durationMs: Number.isFinite(seconds * 1000) ? seconds * 1000 : null });
+    const traceId = entry.traceSampled === true && typeof entry.trace === "string" && entry.trace.startsWith(tracePrefix)
+      ? entry.trace.slice(tracePrefix.length) : "";
+    const method = httpRequest?.requestMethod;
+    requests.set(id, {
+      id, timestamp, revision, status, durationMs: Number.isFinite(seconds * 1000) ? seconds * 1000 : null,
+      ...(typeof method === "string" && methods.has(method) ? { method } : {}),
+      ...(/^[0-9a-f]{32}$/i.test(traceId) && !/^0+$/.test(traceId) ? { sampledTraceId: traceId } : {}),
+    });
   }
   return [...requests.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
 }
 
-export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly = false } = {}): Promise<
-  { status: "available"; requests: CloudRunRequest[]; more: boolean } |
-  { status: "unavailable" | "permission_denied" }
+async function readLogPage(view: string, filter: string[], fields: string): Promise<
+  { status: "available"; page: CloudRunLogPage } | { status: "unavailable" | "permission_denied" }
 > {
   try {
     const token = await readAuth.getAccessToken();
     if (!token) return { status: "unavailable" };
-    const now = new Date();
     const endpoint = new URL("https://logging.googleapis.com/v2/entries:list");
-    endpoint.searchParams.set("fields", fieldMask);
+    endpoint.searchParams.set("fields", fields);
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(requestQuery(target, now, errorsOnly)),
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ resourceNames: [view], filter: filter.join(" AND "), orderBy: "timestamp desc", pageSize: PAGE_SIZE }),
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
     });
     if (response.status === 403) return { status: "permission_denied" };
     if (!response.ok) return { status: "unavailable" };
     const page = await response.json() as CloudRunLogPage;
     if (!page || typeof page !== "object" || Array.isArray(page) ||
         (page.entries !== undefined && !Array.isArray(page.entries))) return { status: "unavailable" };
-    const requests = cloudRunRequestRows(page, target, now);
-    return {
-      status: "available",
-      requests: errorsOnly ? requests.filter(request => request.status >= 500) : requests,
-      more: Boolean(page.nextPageToken),
-    };
+    return { status: "available", page };
   } catch {
     return { status: "unavailable" };
   }
+}
+
+export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly = false, minutes = 1440 } = {}) {
+  const now = new Date();
+  const windowMs = logWindow(minutes);
+  const filter = [...logScope(target, now, windowMs), `logName="${logName(target)}"`,
+    ...(errorsOnly ? ["httpRequest.status >= 500", "httpRequest.status <= 599"] : [])];
+  const result = await readLogPage(target.logView ?? `projects/${target.project}`, filter, fieldMask);
+  if (result.status !== "available") return result;
+  const requests = cloudRunRequestRows(result.page, target, now, windowMs);
+  return {
+    status: "available" as const,
+    requests: errorsOnly ? requests.filter(request => request.status >= 500) : requests,
+    more: Boolean(result.page.nextPageToken),
+  };
+}
+
+export type CloudRunContainerLog = {
+  id: string; timestamp: string; revision: string; severity: string; stream: string;
+};
+
+const containerStreams = ["stdout", "stderr", "varlog/system"] as const;
+const severities = new Set(["DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY"]);
+
+export async function readCloudRunContainerLogs(target: CloudRunTarget, minutes: number) {
+  if (!target.containerLogView) return { status: "not_configured" as const };
+  const now = new Date();
+  const windowMs = logWindow(minutes);
+  const names = new Map(containerStreams.map(stream => [
+    `projects/${target.project}/logs/${encodeURIComponent(`run.googleapis.com/${stream}`)}`, stream,
+  ]));
+  const filter = [...logScope(target, now, windowMs),
+    `(${[...names.keys()].map(name => `logName="${name}"`).join(" OR ")})`];
+  const result = await readLogPage(target.containerLogView, filter,
+    "entries(insertId,logName,timestamp,severity,resource(type,labels))");
+  if (result.status !== "available") return result;
+
+  const rows = new Map<string, CloudRunContainerLog>();
+  for (const entry of (result.page.entries ?? []).slice(0, PAGE_SIZE)) {
+    const labels = entry?.resource?.labels;
+    const stream = names.get(entry?.logName ?? "");
+    const { timestamp, insertId } = entry ?? {};
+    const revision = labels?.revision_name;
+    const time = timestamp ? Date.parse(timestamp) : NaN;
+    if (!stream || entry?.resource?.type !== "cloud_run_revision" || labels?.project_id !== target.project ||
+        labels?.location !== target.region || labels?.service_name !== target.service ||
+        typeof revision !== "string" || !resourceName.test(revision) ||
+        !timestamp || !Number.isFinite(time) || time < now.getTime() - windowMs || time > now.getTime() ||
+        !insertId || !/^[A-Za-z0-9_.:-]{1,100}$/.test(insertId)) continue;
+    const severity = entry.severity && severities.has(entry.severity) ? entry.severity : "DEFAULT";
+    const id = `${stream}:${revision}:${timestamp}:${insertId}`;
+    rows.set(id, { id, timestamp, revision, severity, stream });
+  }
+  return { status: "available" as const, logs: [...rows.values()] };
 }

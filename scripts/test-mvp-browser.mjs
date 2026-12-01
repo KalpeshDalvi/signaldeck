@@ -363,6 +363,9 @@ test("disposable browser completes a linked incident and retains its resolution 
         ].map(({ service, app, project, archiveWorkspace }) => ({
           id: service, app, project, archiveWorkspace, region: "us-central1", service,
           logView: `projects/${project}/locations/global/buckets/requests/views/${service}`,
+          ...(service === "spacical-interiors" ? {
+            containerLogView: `projects/${project}/locations/global/buckets/requests/views/${service}-container`,
+          } : {}),
         }))),
       },
     });
@@ -482,8 +485,22 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.equal(new URL(page.url()).searchParams.getAll("project").length, 2);
       await labSection.getByRole("heading", { name: "Lab trace outcomes" }).waitFor();
       await page.getByText("This connection supplies request logs.", { exact: false }).first().waitFor();
+      const spacicalRequests = page.getByRole("region", { name: "Spacical Interiors", exact: true }).first();
+      await spacicalRequests.getByText("0123456789abcdef0123456789abcdef", { exact: true }).waitFor();
+      const nativeTrace = spacicalRequests.getByRole("link", { name: "Open Trace Explorer" });
+      assert.match(await nativeTrace.getAttribute("href"), /console\.cloud\.google\.com.*project=fixture-project/);
       assert.equal(await labSection.getByText(/private fixture/).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+      await page.goto(production.origin + "/logs?project=gcp-fixture-project");
+      const requestLogs = page.locator("#project-source-cloud-run-spacical-interiors").locator("xpath=ancestor::section");
+      await requestLogs.getByText("HTTP 503", { exact: true }).waitFor();
+      await requestLogs.getByText("GET request", { exact: true }).first().waitFor();
+      assert.equal(await requestLogs.getByText("HTTP 502", { exact: true }).count(), 0);
+      await requestLogs.getByText("stderr", { exact: true }).waitFor();
+      assert.equal(await requestLogs.getByText("stderr", { exact: true }).count(), 1);
+      assert.equal(await requestLogs.getByText(/private fixture container body/).count(), 0);
+      assert.equal(await labSection.count(), 0);
 
       failProjectSpans = true;
       await page.goto(production.origin + "/traces");
@@ -573,7 +590,13 @@ test("disposable browser completes a linked incident and retains its resolution 
       await endpointAlerts.getByText(/because OAuth client credentials were unavailable/).waitFor({ timeout: 25_000 });
       assert.equal(page.url(), alertUrl);
       assert.equal(await endpointAlerts.getByRole("link", { name: "Review endpoint RCA" }).count(), 1);
-      await endpointAlerts.getByRole("link", { name: "Review endpoint RCA" }).click();
+      const detectedRca = await endpointAlerts.getByRole("link", { name: "Review endpoint RCA" }).getAttribute("href");
+      await page.goto(restartedProduction.origin + "/incidents?project=gcp-fixture-project");
+      const savedSection = page.getByRole("region", { name: "Saved incidents · Spacical Interiors" });
+      const detectedRow = savedSection.getByRole("listitem").filter({ hasText: "Public endpoint failure · spacical-interiors" });
+      const incidentRca = detectedRow.getByRole("link", { name: "Review saved RCA" });
+      assert.equal(await incidentRca.getAttribute("href"), detectedRca);
+      await incidentRca.click();
       await page.getByText(/Public endpoint checks · Public endpoint check failed/).waitFor();
       await page.getByText(/iap_oauth_credentials_missing/).waitFor();
       assert.equal(await page.getByText(/private fixture body/).count(), 0);

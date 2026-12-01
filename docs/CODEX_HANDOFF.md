@@ -10,6 +10,12 @@
 
 **Pending live release.** Migration 010, the capture target and schedule, and the production dashboard and private reader revisions require explicit release approval. Confirm IAP audience and listed workspace access before promotion. [Release procedure](product-architecture-and-release.md#production-incident-history-and-cloud-run-rca)
 
+## Production dashboard telemetry coverage · December 1, 2026 Central
+
+The user reproduced the Spacical OAuth failure. Production saved the confirmed [IAP RCA](https://signaldeck-production-295916870482.us-central1.run.app/investigations/cea1b29f-cdd0-48da-8ceb-2c0945def73d?workspace=spacical-production), and a signed-in read verified recovery after successful probes. The production Incidents tab displayed request-error summaries while the incident itself was in Incident History. [Original drill and follow-up](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7301207064)
+
+PR #28 brings saved rows directly into Incidents and refreshes the visible Incidents, Logs and Traces views every 30 seconds. Alerts polls its scoped archive feed every 15 seconds. Logs reads the approved native request view and supports a separately approved container log view for severity, timestamp, stream and revision. Operator checks found both container logs and sampled request correlation IDs for Spacical. Several exact Cloud Trace lookups returned 404, so the dashboard displays the observed IDs as references. Spacical application spans still need a dedicated OpenTelemetry connection. The dashboard build and disposable browser drill passed. Deployment and log-view IAM require explicit approval.
+
 ## Public endpoint case added after the Spacical report
 
 The public URL showed an IAP OAuth credentials error while Cloud Run could still report ready. Read-only audit checks showed a successful direct-IAP enablement and a later Spacical service update where the IAP annotation was absent. The public endpoint later returned HTTP 200. The actual customer-visible outage timing remains unknown. [Evidence and release checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7295820265)

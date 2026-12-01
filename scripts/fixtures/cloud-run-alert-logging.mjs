@@ -19,15 +19,31 @@ globalThis.fetch = async (input, options) => {
   const service = query.filter.match(/resource\.labels\.service_name="([^"]+)"/)?.[1];
   const project = projects.get(service);
   assert.ok(project);
-  assert.deepEqual(query.resourceNames, [`projects/${project.id}/locations/global/buckets/requests/views/${service}`]);
+  const container = query.filter.includes("varlog%2Fsystem");
+  const view = container ? service + "-container" : service;
+  assert.deepEqual(query.resourceNames, [`projects/${project.id}/locations/global/buckets/requests/views/${view}`]);
   const entry = (status, service, insertId) => ({
     insertId, timestamp: new Date(Date.now() - 1000).toISOString(),
     logName: `projects/${project.id}/logs/run.googleapis.com%2Frequests`,
     resource: { type: "cloud_run_revision", labels: {
       project_id: project.id, location: "us-central1", service_name: service, revision_name: service + "-fixture",
     } },
-    httpRequest: { status, latency: "0.125s" },
+    trace: `projects/${project.id}/traces/${service === "spacical-interiors" ? "0123456789abcdef0123456789abcdef" : "abcdef0123456789abcdef0123456789"}`,
+    traceSampled: insertId === "failure",
+    httpRequest: { status, latency: "0.125s", requestMethod: "GET" },
   });
+  if (container) {
+    assert.doesNotMatch(url.searchParams.get("fields"), /Payload/);
+    const stderr = {
+      ...entry(500, service, "stderr"), severity: "ERROR",
+      logName: `projects/${project.id}/logs/run.googleapis.com%2Fstderr`,
+      textPayload: "private fixture container body",
+    };
+    return Response.json({ entries: [stderr, {
+      ...stderr, insertId: "foreign-stderr",
+      resource: { ...stderr.resource, labels: { ...stderr.resource.labels, service_name: "foreign", revision_name: "foreign-fixture" } },
+    }] });
+  }
   return Response.json({ entries: [
     entry(project.status, service, "failure"),
     entry(200, service, "success"),

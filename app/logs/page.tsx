@@ -1,3 +1,5 @@
+import { ProjectObservability, type ProjectViewParams } from "@/components/ProjectObservability";
+import { alertSources } from "@/lib/project-alerts";
 import { PageHeader } from "@/components/AppShell";
 import { CountMix, type VisualTone } from "@/components/TelemetryVisuals";
 import { readTelemetry } from "@/lib/telemetry";
@@ -17,9 +19,12 @@ function logTone(level: string): VisualTone {
 }
 
 export default async function Logs({ searchParams }: {
-  searchParams: Promise<{ level?: string; service?: string; order?: string }>;
+  searchParams: Promise<ProjectViewParams & { level?: string; service?: string; order?: string }>;
 }) {
-  const [rawLogs, filters] = await Promise.all([readTelemetry(200, "log"), searchParams]);
+  const filters = await searchParams;
+  const sources = alertSources();
+  if (sources.length) return <ProjectObservability view="logs" sources={sources} params={filters} />;
+  const rawLogs = await readTelemetry(200, "log");
   const logs = rawLogs.map(log => {
     const level = (log.severity ?? "INFO").toUpperCase();
     return { ...log, level: level === "WARNING" ? "WARN" : level };
