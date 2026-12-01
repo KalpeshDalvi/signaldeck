@@ -6,7 +6,7 @@ import { cp, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 import { chromium } from "playwright";
 import { gkeEgressFixture, rawGkeEgressFixture } from "./fixtures/gke-egress.mjs";
@@ -25,6 +25,9 @@ const networkKey = "fixture-network-key";
 const readKey = "fixture-read-key";
 const alertFeedKey = "fixture-alert-feed-key";
 const projectSpansKey = "fixture-project-spans-key";
+const appSpansKey = "fixture-app-project-spans-key";
+const appIngestKey = "fixture-spacical-app-ingest-key";
+const appTracePassword = "fixture-project-trace-writer";
 const projectArchiveKey = "fixture-project-archive-key";
 const capturePassword = "fixture-cloud-run-capture";
 const probePassword = "fixture-endpoint-probe";
@@ -46,8 +49,8 @@ async function serve(t, handler) {
   return "http://127.0.0.1:" + server.address().port;
 }
 
-async function start(t, { file, cwd = root, port, endpoint, env }) {
-  const child = spawn(process.execPath, [fileURLToPath(new URL(file, cwd))], {
+async function start(t, { file, cwd = root, port, endpoint, env, args = [] }) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL(file, cwd)), ...args], {
     cwd, env: { PATH: process.env.PATH, TZ: "UTC", HOSTNAME: "127.0.0.1", PORT: String(port), ...env },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -150,6 +153,22 @@ test("disposable browser completes a linked incident and retains its resolution 
       INSERT INTO public.endpoint_monitors (workspace_id, endpoint_url, service_name, probe_role, availability_target)
       VALUES ('spacical-production','https://fixture.example/','spacical-interiors','signaldeck_endpoint_probe',99.90);
     `);
+    await db.query(await readFile(new URL("cloud-sql/migrations/012_project_trace_ingest.sql", root), "utf8"));
+    await db.query(`
+      ALTER ROLE signaldeck_project_trace_writer PASSWORD '${appTracePassword}';
+      INSERT INTO public.project_trace_sources (workspace_id, service_name, environment, ingest_role)
+      VALUES ('spacical-production', 'spacical-interiors', 'production', 'signaldeck_project_trace_writer');
+    `);
+    const traceWriterUrl = new URL(dbUrl);
+    traceWriterUrl.username = "signaldeck_project_trace_writer";
+    traceWriterUrl.password = appTracePassword;
+    const traceWriter = new pg.Client({ connectionString: traceWriterUrl.href });
+    await traceWriter.connect();
+    t.after(() => traceWriter.end());
+    await assert.rejects(traceWriter.query("SELECT * FROM public.telemetry_events"), error => error.code === "42501");
+    await assert.rejects(traceWriter.query("SELECT public.ingest_project_traces('default','spacical-interiors','production','[]')"),
+      error => error.code === "42501");
+
     const captureUrl = new URL(dbUrl);
     captureUrl.username = "signaldeck_cloud_run_capture";
     captureUrl.password = capturePassword;
@@ -208,8 +227,66 @@ test("disposable browser completes a linked incident and retains its resolution 
     const reader = await start(t, {
       file: "cloud-run-read-api/server.js", port: 18800, endpoint: "/healthz",
       env: { ...databaseEnv, PGUSER: "signaldeck_reader", PGPASSWORD: readerPassword, SIGNALDECK_READ_KEY: readKey, SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey,
-        SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey, SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES: "default,spacical-production" },
+        SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey, SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES: "default,spacical-production",
+        SIGNALDECK_APP_SPANS_KEY: appSpansKey, SIGNALDECK_APP_SPANS_WORKSPACE: "spacical-production" },
     });
+    const appIngest = await start(t, {
+      file: "cloud-run-ingest/server.js", port: 18803, endpoint: "/ready",
+      env: { ...databaseEnv, PGUSER: "signaldeck_project_trace_writer", PGPASSWORD: appTracePassword,
+        SIGNALDECK_INGEST_MODE: "project-traces", SIGNALDECK_INGESTION_KEY: appIngestKey,
+        SIGNALDECK_WORKSPACE_ID: "spacical-production", SIGNALDECK_TRACE_SERVICE: "spacical-interiors",
+        SIGNALDECK_TRACE_ENVIRONMENT: "production" },
+    });
+    const appTraceFixture = traceFixture(200, true);
+    const sendApp = (path, token, type = "application/json") => fetch(appIngest.origin + path, {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": type },
+      body: JSON.stringify(appTraceFixture.body), signal: AbortSignal.timeout(3000),
+    });
+    assert.equal((await sendApp("/v1/traces", ingestKey)).status, 401);
+    assert.equal((await sendApp("/v1/logs", appIngestKey)).status, 404);
+    assert.equal((await sendApp("/v1/traces", appIngestKey, "application/x-protobuf")).status, 415);
+    const replays = await Promise.all([sendApp("/v1/traces", appIngestKey), sendApp("/v1/traces", appIngestKey)]);
+    assert.deepEqual(replays.map(response => response.status), [200, 200]);
+    const { rows: isolatedRows } = await db.query(
+      "SELECT workspace_id, service_name, message, attributes FROM public.telemetry_events WHERE trace_id=$1", [appTraceFixture.traceId]);
+    assert.equal(isolatedRows.length, 2);
+    assert.ok(isolatedRows.every(row => row.workspace_id === "spacical-production" && row.service_name === "spacical-interiors"));
+    assert.doesNotMatch(JSON.stringify(isolatedRows), /checkout|inventory|http.route|server.address/);
+
+    let appTraceId = appTraceFixture.traceId;
+    const appDirectory = process.env.TEST_SPACICAL_APP_DIR;
+    if (appDirectory) {
+      const demoApp = await start(t, {
+        file: "node_modules/next/dist/bin/next", args: ["start", "--hostname", "127.0.0.1"],
+        cwd: pathToFileURL(appDirectory.replace(/\/$/, "") + "/"), port: 18804, endpoint: "/",
+        env: { NEXT_TELEMETRY_DISABLED: "1", SIGNALDECK_TRACING_ENABLED: "true",
+          SIGNALDECK_TRACE_RECEIVER: appIngest.origin, SIGNALDECK_TRACE_KEY: appIngestKey,
+          SIGNALDECK_TRACE_SAMPLE_RATE: "1", SIGNALDECK_TRACE_TEST_LOOPBACK: "true" },
+      });
+      const traceId = randomBytes(16).toString("hex");
+      const spanId = randomBytes(8).toString("hex");
+      const response = await fetch(demoApp.origin + "/", {
+        headers: { traceparent: `00-${traceId}-${spanId}-01` }, signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(response.status, 200);
+      assert.match(await response.text(), /Spacical Interiors/);
+      for (let attempt = 0; attempt < 45; attempt++) {
+        const { rows } = await db.query(`
+          SELECT s.span_id FROM public.telemetry_events s JOIN public.telemetry_events p
+          ON p.span_id = s.parent_span_id AND p.trace_id = s.trace_id AND p.workspace_id = s.workspace_id
+          WHERE s.workspace_id = 'spacical-production' AND s.trace_id = $1 LIMIT 1
+        `, [traceId]);
+        if (rows.length) {
+          appTraceId = traceId;
+          break;
+        }
+        await wait(100);
+      }
+      assert.equal(appTraceId, traceId, "the real Spacical request exported parent-child spans under its incoming trace ID");
+      console.log("The real Spacical homepage returned 200 and its parent-child spans were stored under the incoming trace ID.");
+      await demoApp.stop();
+    }
+
     async function postTrace(fixture) {
       const response = await fetch(ingest.origin + "/v1/traces", {
         method: "POST", headers: { Authorization: "Bearer " + ingestKey, "Content-Type": "application/json" },
@@ -240,9 +317,11 @@ test("disposable browser completes a linked incident and retains its resolution 
       const pathname = new URL(request.url, reader.origin).pathname;
       const isAlertFeed = pathname === "/v1/alert-feed";
       const isProjectSpans = pathname === "/v1/project-spans";
+      const isAppSpans = pathname === "/v1/app-project-spans";
       const isProjectArchive = pathname === "/v1/project-incidents" || pathname === "/v1/project-availability" ||
         pathname.startsWith("/v1/project-investigations");
-      const requiredKey = isAlertFeed ? alertFeedKey : isProjectSpans ? projectSpansKey : isProjectArchive ? projectArchiveKey : readKey;
+      const requiredKey = isAlertFeed ? alertFeedKey : isProjectSpans ? projectSpansKey : isAppSpans ? appSpansKey :
+        isProjectArchive ? projectArchiveKey : readKey;
       if (request.headers.authorization !== "Bearer " + requiredKey ||
           request.headers["x-serverless-authorization"] !== "Bearer " + token) {
         response.writeHead(401).end();
@@ -316,6 +395,16 @@ test("disposable browser completes a linked incident and retains its resolution 
     }
     assert.equal((await requestFeed("/v1/project-spans", projectSpansKey, "POST")).status, 405);
     assert.equal((await requestFeed("/v1/project-spans?minutes=1", projectSpansKey)).status, 400);
+    const appSpansPath = "/v1/app-project-spans?workspace=spacical-production";
+    assert.equal((await requestFeed(appSpansPath, projectSpansKey)).status, 401);
+    assert.equal((await requestFeed("/v1/project-spans", appSpansKey)).status, 401);
+    assert.equal((await requestFeed("/v1/app-project-spans?workspace=default", appSpansKey)).status, 404);
+    assert.equal((await requestFeed(appSpansPath + "&workspace=default", appSpansKey)).status, 404);
+    const appTraceFeed = await (await requestFeed(appSpansPath, appSpansKey)).json();
+    assert.equal(appTraceFeed.workspace_id, "spacical-production");
+    assert.ok(appTraceFeed.spans.some(span => span.trace_id === appTraceId));
+    assert.ok(appTraceFeed.spans.every(span => span.service_name === "spacical-interiors"));
+    assert.doesNotMatch(JSON.stringify(appTraceFeed), /http.route|server.address|checkout|inventory/);
     const projected = await requestFeed("/v1/project-spans?minutes=60&workspace=other", projectSpansKey);
     assert.equal(projected.status, 200);
     const spanFeed = await projected.json();
@@ -354,7 +443,8 @@ test("disposable browser completes a linked incident and retains its resolution 
         SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_API_AUDIENCE: reader.origin,
         SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey, SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey,
         SIGNALDECK_ALERT_FEED_WORKSPACE: "default", SIGNALDECK_ALERT_FEED_DASHBOARD_URL: app.origin,
-        SIGNALDECK_PROJECT_ENDPOINTS_ENABLED: "true",
+        SIGNALDECK_PROJECT_ENDPOINTS_ENABLED: "true", SIGNALDECK_APP_SPANS_KEY: appSpansKey,
+        SIGNALDECK_APP_SPANS_WORKSPACE: "spacical-production",
         SIGNALDECK_CLOUD_RUN_MONITOR_WORKSPACE: "spacical-production",
         SIGNALDECK_CLOUD_RUN_MONITOR_TARGETS: JSON.stringify([
           { service: "spacical-interiors", app: "Spacical Interiors", project: "fixture-project", archiveWorkspace: "spacical-production" },
@@ -491,6 +581,13 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.match(await nativeTrace.getAttribute("href"), /console\.cloud\.google\.com.*project=fixture-project/);
       assert.equal(await labSection.getByText(/private fixture/).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+      await page.goto(production.origin + "/traces?project=gcp-fixture-project&trace=" + appTraceId);
+      const appSpanView = page.locator("#project-source-cloud-run-spacical-interiors").locator("xpath=ancestor::section");
+      await appSpanView.getByRole("heading", { name: "Spacical Interiors trace outcomes" }).waitFor();
+      await appSpanView.locator(".waterfall-row").first().waitFor();
+      assert.ok(await appSpanView.locator(".waterfall-row").count() >= 2);
+      assert.equal(await labSection.count(), 0);
 
       await page.goto(production.origin + "/logs?project=gcp-fixture-project");
       const requestLogs = page.locator("#project-source-cloud-run-spacical-interiors").locator("xpath=ancestor::section");

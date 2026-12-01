@@ -173,6 +173,18 @@ Register approved endpoints in migration 011's `endpoint_monitors` table with th
 
 Production validation requires a staged rollout, signed-in alert and recovery checks, continuous probe execution and review of sample coverage. External paging and independent probe regions need their own validation. Future layer-specific RCA should correlate the public symptom with load balancer outcomes, deployment and IAM audit changes, runtime events, OpenTelemetry traces, and dependency logs when those sources are available. Require original source identity and scoped permissions for every causal link.
 
+## Dedicated Spacical OpenTelemetry connection
+
+The proposed Spacical receiver uses the same Cloud Run ingest code in `project-traces` mode. That mode accepts authenticated, uncompressed OTLP/HTTP JSON at `/v1/traces`. Its configuration fixes the service, environment, and workspace. Migration 012 creates an insert procedure with a source registry and a procedure-only writer login. Replays preserve one row per trace and span ID within the workspace. The receiver stores IDs, lineage, duration, limited HTTP metadata, and fixed operation labels. The installation leaves existing Lab roles and receiver behavior in place.
+
+Use a private Cloud Run receiver for Spacical. Grant its calling runtime only the receiver's invoker role and access to its versioned ingestion credential. Scope the receiver's Cloud SQL access to the existing instance and registered login. Give the private read API and production dashboard a separate `SIGNALDECK_APP_SPANS_KEY` and fix `SIGNALDECK_APP_SPANS_WORKSPACE` to `spacical-production`. Cloud Run request logs and public probes keep their existing connections. [Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
+
+Spacical registers OpenTelemetry in its Next.js Node runtime when `SIGNALDECK_TRACING_ENABLED=true`. Configure `SIGNALDECK_TRACE_RECEIVER` with the canonical receiver origin and mount `SIGNALDECK_TRACE_KEY` from its approved secret. The sender batches spans, limits its buffer, and keeps customer data such as paths, query strings, header values and exception messages out of the export. Set `SIGNALDECK_TRACE_SAMPLE_RATE` to 100% for the isolated stage and verify a lower production rate before promotion. The app defaults to 10%. The contact form currently calls its provider directly from the browser. The Node trace exporter covers the app's server request path.
+
+After explicit release approval, take a Cloud SQL backup and apply migration 012 before granting receiver credentials. Stage the reader and dashboard behind the existing access boundary, then stage the instrumented Spacical revision at zero production traffic. Send a read-only request with a trace context to the preview, verify the normal response and matching parent-child spans in the signed-in Spacical waterfall, and deny the same trace from the Lab scope. Test an idle request in Cloud Run to verify the background batch is delivered. Preserve access settings and the prior Spacical revision as the rollback target. Pause promotion if delivery or application behavior changes.
+
+For a local test, build Spacical and the SignalDeck standalone dashboard. Run the existing MVP browser fixture against a disposable database with `TEST_SPACICAL_APP_DIR` set to that built Spacical checkout. The test correlates a real homepage request with the exact persisted trace and its rendered waterfall.
+
 ## Release state
 
 The IAP-protected internal pilot is live. The latest revisions, lab results, and rollback points are recorded in the [handoff](CODEX_HANDOFF.md).

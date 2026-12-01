@@ -10,6 +10,10 @@
 
 **Pending live release.** Migration 010, the capture target and schedule, and the production dashboard and private reader revisions require explicit release approval. Confirm IAP audience and listed workspace access before promotion. [Release procedure](product-architecture-and-release.md#production-incident-history-and-cloud-run-rca)
 
+## Dedicated Spacical trace connection · December 1, 2026 Central
+
+The proposed SignalDeck receiver and span reader are isolated from Lab by separate credentials and a procedure-only database login. Migration 012 registers the approved workspace, service and environment. The Spacical PR adds an opt-in Next.js Node exporter. Transport and storage drop arbitrary telemetry fields. The disposable browser test follows a real Spacical homepage request through its incoming trace ID, linked spans, workspace-scoped storage, and the dashboard waterfall. The contact provider still runs directly from the browser. The proposed production rollout needs explicit approval for the merge, migration, credentials and Cloud Run revisions. [Installation and verification](product-architecture-and-release.md#dedicated-spacical-opentelemetry-connection)
+
 ## Production dashboard telemetry coverage · December 1, 2026 Central
 
 The user reproduced the Spacical OAuth failure. Production saved the confirmed [IAP RCA](https://signaldeck-production-295916870482.us-central1.run.app/investigations/cea1b29f-cdd0-48da-8ceb-2c0945def73d?workspace=spacical-production), and a signed-in read verified recovery after successful probes. The production Incidents tab displayed request-error summaries while the incident itself was in Incident History. [Original drill and follow-up](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7301207064)
