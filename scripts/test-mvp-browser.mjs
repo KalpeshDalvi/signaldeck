@@ -545,6 +545,14 @@ test("disposable browser completes a linked incident and retains its resolution 
         return { ...result, observedAt: new Date(probeStart + offset * 60_000).toISOString() };
       };
       assert.equal((await fetch(fixture + "/backend")).status, 200);
+      const alertUrl = restartedProduction.origin + "/alerts?project=gcp-fixture-project";
+      await page.goto(alertUrl);
+      const endpointAlerts = page.getByRole("region", { name: "Public endpoint alerts · Spacical Interiors" });
+      await endpointAlerts.getByText("No public endpoint incidents recorded.").waitFor();
+      for (const scope of ["other", "default", "spacical-production&workspace=other"]) {
+        const excluded = await page.request.get(restartedProduction.origin + "/api/project-endpoint-alerts?workspace=" + scope);
+        assert.equal(excluded.status(), 404);
+      }
       const failureSample = await sample(0);
       await assert.rejects(probeClient.query("SELECT * FROM public.endpoint_monitors"), error => error.code === "42501");
       await assert.rejects(persistEndpointObservation(probeClient, { ...probeTarget, workspace: "other" }, failureSample),
@@ -562,9 +570,8 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.ok(Number.isFinite(failedStats.mttd_seconds));
       assert.equal(failedStats.mttr_seconds, null);
 
-      await page.goto(restartedProduction.origin + "/alerts?project=gcp-fixture-project");
-      const endpointAlerts = page.getByRole("region", { name: "Public endpoint alerts · Spacical Interiors" });
-      await endpointAlerts.getByText(/because OAuth client credentials were unavailable/).waitFor();
+      await endpointAlerts.getByText(/because OAuth client credentials were unavailable/).waitFor({ timeout: 25_000 });
+      assert.equal(page.url(), alertUrl);
       assert.equal(await endpointAlerts.getByRole("link", { name: "Review endpoint RCA" }).count(), 1);
       await endpointAlerts.getByRole("link", { name: "Review endpoint RCA" }).click();
       await page.getByText(/Public endpoint checks · Public endpoint check failed/).waitFor();
