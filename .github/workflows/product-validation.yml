@@ -68,6 +68,7 @@ jobs:
       - name: Check service JavaScript syntax
         run: |
           node --check cloud-run-ingest/server.js
+          node --check cloud-run-ingest/project-traces.js
           node --check cloud-run-ingest/investigation-archive.js
           node --check cloud-run-read-api/server.js
           node --check cloud-run-investigator/job.js

@@ -111,7 +111,15 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace }: {
         </div>
         {observation.kind === "archive"
           ? <LabObservationPanel observation={observation} view={view} minutes={minutes} selectedIds={selectedIds} trace={trace} />
-          : <CloudRunObservationPanel observation={observation} view={view} />}
+          : <>
+            {view === "traces" && observation.appSpans && (
+              observation.appSpans.status === "available"
+                ? <TracePanel traces={buildTraceSummaries(observation.appSpans.records.filter(row => row.service_name === observation.source.target.service))}
+                    minutes={minutes} selectedIds={selectedIds} traceId={trace} label={source.label} />
+                : <p role="status">The application span feed is unavailable for this project.</p>
+            )}
+            <CloudRunObservationPanel observation={observation} view={view} />
+          </>}
       </section>;
     })}
   </div>;
@@ -172,19 +180,26 @@ function LabObservationPanel({ observation, view, minutes, selectedIds, trace: t
     </div>;
   }
 
+  return <TracePanel traces={traces} minutes={minutes} selectedIds={selectedIds} traceId={traceId} label="Lab" />;
+}
+
+function TracePanel({ traces, minutes, selectedIds, traceId, label }: {
+  traces: TraceSummary[]; minutes: number; selectedIds: string[]; traceId?: string; label: string;
+}) {
+  const failures = traces.filter(trace => trace.errorCount > 0);
   const selected = traces.find(trace => trace.traceId === traceId) ?? traces[0];
-  if (!selected) return <p className="muted">No Lab traces in this time window.</p>;
+  if (!selected) return <p className="muted">No {label} traces in this time window.</p>;
   return <>
-    <CountMix inline title="Lab trace outcomes" description="Sampled traces in the selected window." entries={[
+    <CountMix inline title={`${label} trace outcomes`} description="Sampled traces in the selected window." entries={[
       { label: "With errors", count: failures.length, tone: "danger" },
       { label: "Other traces", count: traces.length - failures.length, tone: "neutral" },
     ]} />
     <div className="trace-layout project-trace-layout">
-      <div className="trace-list" aria-label="Recent Lab traces">
+      <div className="trace-list" aria-label={`Recent ${label} traces`}>
         {traces.map(trace => <Link key={trace.traceId} href={viewHref("traces", selectedIds, { minutes, trace: trace.traceId })}
           className={`trace-link ${trace.traceId === selected.traceId ? "selected" : ""}`}
           aria-current={trace.traceId === selected.traceId ? "page" : undefined} prefetch={false}>
-          <div><strong>{trace.root?.service_name ?? "Lab trace"}</strong><p>{trace.spans.length} spans · {trace.errorCount} errors</p>
+          <div><strong>{trace.root?.service_name ?? `${label} trace`}</strong><p>{trace.spans.length} spans · {trace.errorCount} errors</p>
             <small>{trace.traceId}</small></div>
           <strong>{formatDuration(trace.durationMs)}</strong>
         </Link>)}
@@ -263,7 +278,7 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
   return <>
     {view === "traces" && <>
       <h3>Cloud Run trace references</h3>
-      <p className="muted">This connection supplies request logs. Connect application spans to see a distributed trace waterfall.</p>
+      <p className="muted">This connection supplies request logs.{!observation.appSpans && " Connect application spans to see a distributed trace waterfall."}</p>
       <a href={`https://console.cloud.google.com/traces/list?project=${encodeURIComponent(source.target.project)}`}>Open Trace Explorer</a>
       {sampled.length ? <CloudRunRequestList rows={sampled} />
         : <p>No sampled trace references in the returned request logs for this time range.</p>}

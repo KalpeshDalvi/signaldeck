@@ -14,6 +14,13 @@ if (projectSpansKey && (projectSpansKey === key || projectSpansKey === alertFeed
   throw new Error("Project spans require a distinct read key");
 }
 const projectArchiveKey = process.env.SIGNALDECK_PROJECT_ARCHIVE_KEY;
+const appSpansKey = process.env.SIGNALDECK_APP_SPANS_KEY;
+const appSpansWorkspace = process.env.SIGNALDECK_APP_SPANS_WORKSPACE;
+if (appSpansKey && ([key, alertFeedKey, projectSpansKey, projectArchiveKey].includes(appSpansKey) ||
+    !appSpansWorkspace || appSpansWorkspace === "default" || appSpansWorkspace === workspace ||
+    !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(appSpansWorkspace))) {
+  throw new Error("Application spans require a distinct key and a dedicated workspace");
+}
 const archiveWorkspaces = new Set((process.env.SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES ?? "")
   .split(",").map(value => value.trim()).filter(Boolean));
 if (projectArchiveKey && ([key, alertFeedKey, projectSpansKey].includes(projectArchiveKey) ||
@@ -181,10 +188,17 @@ const server = http.createServer(async (req, res) => {
       );
       return send(res, 200, { workspace_id: workspace, alerts: result.rows });
     }
-    if (url.pathname === "/v1/project-spans") {
-      if (!projectSpansKey) return send(res, 404, { error: "not_found" });
-      if (!authorized(req.headers.authorization, projectSpansKey)) return send(res, 401, { error: "unauthorized" });
+    if (url.pathname === "/v1/project-spans" || url.pathname === "/v1/app-project-spans") {
+      const appFeed = url.pathname === "/v1/app-project-spans";
+      const spanKey = appFeed ? appSpansKey : projectSpansKey;
+      const spanWorkspace = appFeed ? appSpansWorkspace : workspace;
+      if (!spanKey) return send(res, 404, { error: "not_found" });
+      if (!authorized(req.headers.authorization, spanKey)) return send(res, 401, { error: "unauthorized" });
       if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
+      const scopes = url.searchParams.getAll("workspace");
+      if (appFeed && (scopes.length !== 1 || scopes[0] !== spanWorkspace)) {
+        return send(res, 404, { error: "not_found" });
+      }
       const minutes = Number(url.searchParams.get("minutes") ?? "1440");
       if (![15, 60, 360, 1440, 10080].includes(minutes)) return send(res, 400, { error: "invalid_time_range" });
       const now = Date.now();
@@ -207,6 +221,8 @@ const server = http.createServer(async (req, res) => {
                 CASE WHEN t.service_name ~ '^[a-zA-Z0-9_.:-]{1,128}$' THEN t.service_name ELSE 'unknown' END AS service_name,
                 CASE WHEN t.environment ~ '^[a-zA-Z0-9_.:-]{1,128}$' THEN t.environment ELSE 'unknown' END AS environment,
                 t.observed_at, t.duration_ms, t.status_code,
+                CASE WHEN (t.attributes->>'otel.span.kind') IN ('1','2','3','4','5')
+                     THEN (t.attributes->>'otel.span.kind')::int END AS kind,
                 COALESCE(t.status_code >= 500, false) OR upper(coalesce(t.severity,'')) = 'ERROR' AS failed,
                 CASE WHEN COALESCE(t.attributes->>'http.request.method',t.attributes->>'http.method')
                      IN ('GET','POST','PUT','DELETE','PATCH','OPTIONS','HEAD','CONNECT','TRACE')
@@ -216,9 +232,9 @@ const server = http.createServer(async (req, res) => {
            AND t.observed_at BETWEEN $2::timestamptz AND $3::timestamptz
            AND t.span_id ~ '^[0-9a-fA-F]{16}$'
          ORDER BY selected.latest DESC, t.observed_at ASC, t.id ASC LIMIT 500`,
-        [workspace, new Date(now - minutes * 60_000).toISOString(), new Date(now).toISOString()]
+        [spanWorkspace, new Date(now - minutes * 60_000).toISOString(), new Date(now).toISOString()]
       );
-      return send(res, 200, { workspace_id: workspace, spans: result.rows });
+      return send(res, 200, { workspace_id: spanWorkspace, spans: result.rows });
     }
     if (url.pathname === projectIncidentPath || url.pathname === projectAvailabilityPath ||
         url.pathname === projectInvestigationPath ||

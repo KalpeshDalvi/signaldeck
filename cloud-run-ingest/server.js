@@ -2,6 +2,7 @@ import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import pg from "pg";
 import { archiveBatch } from "./investigation-archive.js";
+import { configuredTraceSource, readProjectTraceBatch, saveProjectTraces } from "./project-traces.js";
 
 const PORT = Number(process.env.PORT || 8080);
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -10,6 +11,7 @@ const PGDATABASE = process.env.PGDATABASE;
 const PGUSER = process.env.PGUSER;
 const PGPASSWORD = process.env.PGPASSWORD;
 const WORKSPACE_ID = process.env.SIGNALDECK_WORKSPACE_ID || "default";
+const projectTraceSource = configuredTraceSource(process.env, WORKSPACE_ID);
 const dbConfig = DATABASE_URL ? {connectionString:DATABASE_URL} : {host:PGHOST, database:PGDATABASE, user:PGUSER, password:PGPASSWORD};
 const pool = new pg.Pool({...dbConfig, max:3, idleTimeoutMillis:30000, connectionTimeoutMillis:5000, statement_timeout:10000});
 const INGESTION_KEY = process.env.SIGNALDECK_INGESTION_KEY;
@@ -177,7 +179,8 @@ const server = http.createServer(async (req,res)=>{
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/healthz")) return json(res,200,{status:"ok"});
     if (req.method === "GET" && req.url === "/ready") {
-      await pool.query("SELECT 1");
+      if (projectTraceSource) await saveProjectTraces(pool, projectTraceSource, []);
+      else await pool.query("SELECT 1");
       if (ARCHIVE_ENABLED) {
         const tables = await pool.query(
           "SELECT to_regclass('public.investigations') AS investigations, " +
@@ -199,11 +202,21 @@ const server = http.createServer(async (req,res)=>{
       return json(res, 200, {status: "ready", archive_enabled: ARCHIVE_ENABLED});
     }
     if (req.method !== "POST") return json(res,405,{error:"method_not_allowed"});
+    if (projectTraceSource && req.url !== "/v1/traces") return json(res,404,{error:"not_found"});
     const trustedNetwork = req.url === NETWORK_ROUTE;
     if (trustedNetwork && !NETWORK_EVIDENCE_ENABLED) return json(res,401,{error:"unauthorized"});
     const key = trustedNetwork ? NETWORK_EVIDENCE_KEY : INGESTION_KEY;
     if (!authorized(req.headers.authorization, key)) return json(res,401,{error:"unauthorized"});
+    if (projectTraceSource && (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json" ||
+        (req.headers["content-encoding"] && req.headers["content-encoding"] !== "identity"))) {
+      return json(res,415,{error:"expected_uncompressed_otlp_json"});
+    }
     const bodyText = await readBody(req); const payload = bodyText ? JSON.parse(bodyText) : {};
+    if (projectTraceSource) {
+      const traces = readProjectTraceBatch(payload);
+      await saveProjectTraces(pool, projectTraceSource, traces);
+      return json(res,200,{});
+    }
     let records;
     if (req.url === "/v1/traces" || req.url === "/api/otel/v1/traces") records = normalizeTraces(payload);
     else if (trustedNetwork || req.url === "/v1/logs" || req.url === "/api/otel/v1/logs") records = normalizeLogs(payload);
@@ -215,6 +228,11 @@ const server = http.createServer(async (req,res)=>{
     await save(records);
     return json(res,202,{backend:"postgresql",accepted:records.length});
   } catch (err) {
+    if (projectTraceSource) {
+      const status = err?.status ?? (err instanceof SyntaxError ? 400 : 503);
+      if (status === 503) console.error("project_trace_ingest_unavailable", err?.code ?? err?.name);
+      return json(res,status,{error:status === 413 ? "request_too_large" : status === 400 ? "invalid_trace_batch" : "ingest_unavailable"});
+    }
     console.error(err);
     return json(res,err?.status??(err instanceof SyntaxError?400:503),{error:err?.status===413?"request_too_large":err instanceof SyntaxError?"invalid_json":"ingest_unavailable"});
   }
