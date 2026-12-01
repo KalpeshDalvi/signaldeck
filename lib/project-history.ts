@@ -11,6 +11,7 @@ export type ProjectArchiveScope = {
 type ProjectIncident = IncidentHistoryEntry & { investigation_id: string | null };
 type ProjectInvestigation = Pick<ArchivedInvestigation, "id" | "incident_at" | "impacted_service" | "environment" | "status"> & {
   has_verified_mechanism: boolean;
+  finding: string | null;
 };
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -63,6 +64,28 @@ export function listProjectIncidents(scope: string) {
 
 export function listProjectInvestigations(scope: string) {
   return read<{ investigations: ProjectInvestigation[] }>("/v1/project-investigations", scope);
+}
+
+export function listEndpointInvestigations(scope: string) {
+  return read<{ investigations: ProjectInvestigation[] }>("/v1/project-investigations?origin=endpoint", scope);
+}
+
+type EndpointAvailability = {
+  endpoint_url: string;
+  service_name: string;
+  availability_target: number | null;
+  last_probe_at: string | null;
+  last_diagnostic: string | null;
+  healthy: number;
+  samples: number;
+  incidents: number;
+  resolved_incidents: number;
+  mttd_seconds: number | null;
+  mttr_seconds: number | null;
+};
+
+export function listProjectAvailability(scope: string) {
+  return read<{ endpoints: EndpointAvailability[] }>("/v1/project-availability", scope);
 }
 
 export async function getProjectInvestigation(scope: string, id: string) {

@@ -10,6 +10,12 @@
 
 **Pending live release.** Migration 010, the capture target and schedule, and the production dashboard and private reader revisions require explicit release approval. Confirm IAP audience and listed workspace access before promotion. [Release procedure](product-architecture-and-release.md#production-incident-history-and-cloud-run-rca)
 
+## Public endpoint case added after the Spacical report
+
+The public URL showed an IAP OAuth credentials error while Cloud Run could still report ready. Read-only audit checks showed a successful direct-IAP enablement and a later Spacical service update where the IAP annotation was absent. The public endpoint later returned HTTP 200. The actual customer-visible outage timing remains unknown. [Evidence and release checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7295820265)
+
+The branch adds an HTTPS probe to the investigator image, durable endpoint incidents and recovery through migration 011, project-scoped RCA alerts, and sampled availability and timing metrics. The fixture returns a documented IAP 502 on the public route while its backend stays healthy. No shared migrations or live schedules were applied. External paging and automatic initiating-change correlation remain open. [Endpoint release procedure](product-architecture-and-release.md#public-endpoint-outage-detection)
+
 ## 1. End goal and scope
 
 SignalDeck is an incident-first cloud/SRE investigation platform. It should be the place an on-call engineer opens when something breaks. It must:

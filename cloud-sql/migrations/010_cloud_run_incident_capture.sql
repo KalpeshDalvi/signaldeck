@@ -131,7 +131,7 @@ REVOKE ALL ON FUNCTION public.capture_cloud_run_failure(text,text,text,text,text
 GRANT USAGE ON SCHEMA public TO signaldeck_cloud_run_capture;
 GRANT EXECUTE ON FUNCTION public.capture_cloud_run_failure(text,text,text,text,text,text,timestamptz,integer,text)
   TO signaldeck_cloud_run_capture;
-GRANT SELECT (id, workspace_id, title, service_name, environment, severity, status, owner, started_at, updated_at)
+GRANT SELECT (id, workspace_id, title, service_name, environment, severity, status, owner, started_at, updated_at, resolved_at)
   ON public.incidents TO signaldeck_reader;
 GRANT SELECT (workspace_id, investigation_id, incident_id)
   ON public.incident_investigation_links TO signaldeck_reader;

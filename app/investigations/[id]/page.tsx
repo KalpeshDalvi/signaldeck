@@ -47,6 +47,7 @@ export default async function SavedInvestigationPage({ params, searchParams }: {
     k8s_event: { label: "Kubernetes events", tone: "warning" },
     deployment: { label: "Deployments", tone: "violet" },
     cloud_run_request: { label: "Cloud Run requests", tone: "violet" },
+    endpoint_probe: { label: "Public endpoint checks", tone: "info" },
   };
   return <>
     <PageHeader eyebrow="SAVED INVESTIGATION"
@@ -58,6 +59,15 @@ export default async function SavedInvestigationPage({ params, searchParams }: {
         : `/investigations/${record.id}/postmortem`}>Download draft postmortem</a>
     </PageHeader>
     <p style={{ marginBottom: 16 }}><Link href="/investigations">All saved investigations</Link></p>
+    {record.detected_at && <article className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-title"><h2>Detection and recovery</h2></div>
+      <p>First failed check {formatCentralDateTime(record.incident_at)}</p>
+      <p>Incident detected {formatCentralDateTime(record.detected_at)}
+        {" · "}{Math.round((Date.parse(record.detected_at) - Date.parse(record.incident_at)) / 1000)} seconds from the first failed check</p>
+      <p>{record.restored_at
+        ? `Recovery confirmed ${formatCentralDateTime(record.restored_at)} · ${Math.round((Date.parse(record.restored_at) - Date.parse(record.incident_at)) / 1000)} seconds from the first failed check`
+        : "Recovery confirmation pending"}</p>
+    </article>}
     {counts.size > 0 && <div className="visual-spacing">
       <CountMix title="Preserved evidence" description="Types of records retained for this investigation"
         entries={Array.from(counts, ([source, count]) => ({

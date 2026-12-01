@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/AppShell";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { CountMix } from "@/components/TelemetryVisuals";
 import { groupAlertProjects, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
-import { listProjectIncidents, listProjectInvestigations, projectArchiveScopes, projectInvestigationHref, type ProjectArchiveScope } from "@/lib/project-history";
+import { listProjectAvailability, listProjectIncidents, listProjectInvestigations, projectArchiveScopes, projectInvestigationHref, type ProjectArchiveScope } from "@/lib/project-history";
 import { formatCentralDateTime } from "@/lib/time";
 import "@/app/project-observability.css";
 
@@ -31,6 +31,10 @@ export function ProjectHistory({ sources, project, page }: {
       : <div className="project-observations">
         {scopes.map(scope => <section className="project-observation" aria-labelledby={`saved-${scope.workspace}`} key={scope.workspace}>
           <h2 id={`saved-${scope.workspace}`}>{scope.label}</h2>
+          {incidents && !scope.labDashboard && process.env.SIGNALDECK_PROJECT_ENDPOINTS_ENABLED === "true" &&
+            <Suspense fallback={<p role="status">Loading endpoint availability…</p>}>
+              <Availability scope={scope} />
+            </Suspense>}
           <Suspense fallback={<p role="status">Loading saved records…</p>}>
             {incidents ? <IncidentRows scope={scope} /> : <InvestigationRows scope={scope} />}
           </Suspense>
@@ -81,4 +85,36 @@ async function InvestigationRows({ scope }: { scope: ProjectArchiveScope }) {
       <Link href={projectInvestigationHref(scope.workspace, investigation.id)} prefetch={false}>Review saved RCA</Link>
     </li>)}
   </ul>;
+}
+
+
+function formatDuration(seconds: number | null) {
+  if (seconds === null) return "Awaiting evidence";
+  if (seconds < 60) return `${Math.round(seconds)} sec`;
+  return `${Math.round(seconds / 6) / 10} min`;
+}
+
+async function Availability({ scope }: { scope: ProjectArchiveScope }) {
+  const result = await listProjectAvailability(scope.workspace);
+  if (result.status !== "ok") return <p role="status">Endpoint availability is unavailable for this project.</p>;
+  if (!result.data.endpoints.length) return null;
+  return <div className="list">{result.data.endpoints.map(endpoint => {
+    const observed = endpoint.samples ? endpoint.healthy / endpoint.samples * 100 : null;
+    const stale = !endpoint.last_probe_at || Date.now() - Date.parse(endpoint.last_probe_at) > 150_000;
+    return <article className="panel" key={endpoint.endpoint_url}>
+      <div className="panel-title"><div><h3>{new URL(endpoint.endpoint_url).hostname}</h3>
+        <p>Last 30 calendar days, US Central Time · {endpoint.healthy} healthy of {endpoint.samples} completed checks</p></div>
+        <span className={`pill ${stale ? "warning" : endpoint.last_diagnostic === "healthy" ? "healthy" : "critical"}`}>
+          {stale ? "Awaiting recent check" : endpoint.last_diagnostic === "healthy" ? "Healthy" : "Check failed"}
+        </span>
+      </div>
+      <p>
+        <strong>Observed availability</strong> {observed === null ? "Awaiting checks" : `${observed.toFixed(2)}%`}
+        {" · "}<strong>SLA target</strong> {endpoint.availability_target === null ? "Unset" : `${endpoint.availability_target}%`}
+      </p>
+      <p><strong>MTTD</strong> {formatDuration(endpoint.mttd_seconds)} over {endpoint.incidents} observed incidents
+        {" · "}<strong>MTTR</strong> {formatDuration(endpoint.mttr_seconds)} over {endpoint.resolved_incidents} recoveries</p>
+      <p>Incident timing starts at the first failed check. Availability uses completed checks.</p>
+    </article>;
+  })}</div>;
 }
