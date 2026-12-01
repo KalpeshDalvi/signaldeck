@@ -1,6 +1,17 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
-**Latest verified checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
+**Latest verified checkpoint:** November 30, 2026 Central. The production dashboard has project-scoped saved incidents and public endpoint monitoring. Reverify live state before changing infrastructure.
+
+## Live production archive and endpoint rollout
+
+- PR #27 merged as `f701368`. The merged tree matched the build input. All four [post-merge GCP product validation jobs](https://github.com/KalpeshDalvi/signaldeck/actions/runs/46544261973) passed.
+- Cloud SQL on-demand backup `1796084370544` succeeded. The approved import applied migrations 010 and 011 and registered the Spacical capture and probe targets. Temporary read access to the import object was removed.
+- The production dashboard serves revision `signaldeck-production-archive-rca-v2` at 100%. The private reader serves `signaldeck-read-api-archive-rca-v1` at 100%. Their previous traffic targets were `signaldeck-production-project-picker-v1` and `signaldeck-read-api-alert-feed-v1`. Spacical remains on `spacical-interiors-00002-cs5`.
+- The approved public URL is checked on the one-minute Cloud Scheduler cadence. The native request-error capture job is scheduled every five minutes. Both jobs have completed scheduled runs. During rollout we observed a transient Scheduler dispatch error and deduplicated samples where executions landed in the same minute. Availability uses completed samples and the latest check status is exposed. Spacical has no configured SLA target.
+- Production backfill saved four historical Cloud Run failures and preserved their original source identities. The signed-in preview opened a Spacical RCA and denied the same ID in the Lab workspace. The historical browser OAuth failure still lacks contemporaneous probe evidence. The disposable browser tests verified endpoint failure and recovery behavior. External notification delivery remains open.
+
+[Live verification and release evidence](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7295820265)
+
 
 ## 2026-11-30 Central production archive checkpoint
 
@@ -8,7 +19,7 @@
 
 **Implemented and verified locally.** The project-scoped incident history, saved RCA endpoints and Cloud Run capture job are in [PR #27](https://github.com/KalpeshDalvi/signaldeck/pull/27). A standalone build and the disposable PostgreSQL browser scenario verified request capture, replay, workspace authorization, the project picker, saved RCA and postmortem retrieval, and durability after a dashboard restart. It also verified that fixture startup evidence can establish an observed mechanism while a generic 5xx leaves that field unverified.
 
-**Pending live release.** Migration 010, the capture target and schedule, and the production dashboard and private reader revisions require explicit release approval. Confirm IAP audience and listed workspace access before promotion. [Release procedure](product-architecture-and-release.md#production-incident-history-and-cloud-run-rca)
+**Pre-release approval gates.** Migration 010, the capture target and schedule, and the reader and dashboard revisions required explicit approval. The live rollout checkpoint above records the release and workspace checks. [Release procedure](product-architecture-and-release.md#production-incident-history-and-cloud-run-rca)
 
 ## Public endpoint case added after the Spacical report
 
