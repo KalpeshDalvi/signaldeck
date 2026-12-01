@@ -13,7 +13,8 @@ export function CloudRunRequestActivity({ id, title, sample, failedLabel, link }
   const { requests, more, window } = sample;
   const oldest = requests.at(-1);
   const minutes = (window.end - window.start) / 60_000;
-  const horizon = minutes >= 60 ? `${minutes / 60} hours` : `${minutes} minutes`;
+  const horizon = minutes > 1440 ? `${minutes / 1440} days` :
+    minutes > 60 ? `${minutes / 60} hours` : minutes === 60 ? "hour" : `${minutes} minutes`;
   const description = more
     ? "Latest request logs only · Earlier requests may exist · Central time"
     : `Past ${horizon} · Cloud Run request logs · Central time`;
