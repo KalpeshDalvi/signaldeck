@@ -48,7 +48,8 @@ export function ProjectObservability({ sources, view, params }: {
   const { path, title, description } = views[view];
   const minutes = projectTraceRanges.find(([value]) => String(value) === params.minutes)?.[0] ?? (view === "logs" ? 60 : 1440);
   const hasRange = view === "traces" || view === "correlation" || view === "logs";
-  const scopes = view === "incidents" ? projectArchiveScopes(selection.projects) : [];
+  const overview = view === "overview";
+  const scopes = overview || view === "incidents" ? projectArchiveScopes(selection.projects) : [];
 
   return <>
     <PageHeader eyebrow="PROJECT MONITORING" title={title} description={description}>
@@ -65,11 +66,15 @@ export function ProjectObservability({ sources, view, params }: {
         prefetch={false}>Incident history</Link>}
       <Link className="button" href={viewHref("investigations", selection.selectedIds)} prefetch={false}>Saved RCAs</Link>
     </div>}
-    {(view === "logs" || view === "traces" || view === "incidents") && <ProjectLiveRefresh />}
-    {scopes.length > 0 && <div className="project-observations">
+    {(view === "logs" || view === "traces" || view === "incidents") && <ProjectLiveRefresh requestSignals={view === "incidents"} />}
+    {scopes.length > 0 && <div className="project-observations project-incident-panels">
+      <p className="muted">Incidents refresh every 15 seconds while open.</p>
       {scopes.map(scope => <section key={scope.workspace} className="project-observation" aria-labelledby={`primary-incidents-${scope.workspace}`}>
-        <div className="panel-title"><h2 id={`primary-incidents-${scope.workspace}`}>Saved incidents · {scope.label}</h2></div>
-        <Suspense fallback={<p role="status">Loading saved incidents…</p>}><IncidentRows scope={scope} /></Suspense>
+        <div className="panel-title">
+          <h2 id={`primary-incidents-${scope.workspace}`}>{overview ? "Latest incidents" : "Saved incidents"} · {scope.label}</h2>
+          {overview && <Link href={viewHref("incidents", selection.selectedIds)} prefetch={false}>View incidents</Link>}
+        </div>
+        <Suspense fallback={<p role="status">Loading saved incidents…</p>}><IncidentRows scope={scope} live compact={overview} /></Suspense>
       </section>)}
     </div>}
     {hasRange && <nav className="trace-timebar" aria-label="Telemetry time range">

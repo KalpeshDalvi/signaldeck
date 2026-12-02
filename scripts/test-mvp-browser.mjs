@@ -678,6 +678,23 @@ test("disposable browser completes a linked incident and retains its resolution 
         const excluded = await page.request.get(restartedProduction.origin + "/api/project-endpoint-alerts?workspace=" + scope);
         assert.equal(excluded.status(), 404);
       }
+      for (const scope of ["other", "spacical-production&workspace=other"]) {
+        const excluded = await page.request.get(restartedProduction.origin + "/api/project-incidents?workspace=" + scope);
+        assert.equal(excluded.status(), 404);
+      }
+      const incidentViews = await Promise.all([
+        ["/", "Latest incidents"], ["/incidents", "Saved incidents"],
+      ].map(async ([path, title]) => {
+        const tab = await browser.newPage();
+        const url = restartedProduction.origin + path + "?project=gcp-fixture-project";
+        await tab.clock.install();
+        await tab.goto(url, { waitUntil: "networkidle" });
+        const section = tab.getByRole("region", { name: `${title} · Spacical Interiors` });
+        await section.getByRole("link", { name: "Review saved RCA" }).first().waitFor();
+        const row = section.getByRole("listitem").filter({ hasText: "Public endpoint failure · spacical-interiors" });
+        assert.equal(await row.count(), 0);
+        return { tab, url, row };
+      }));
       const failureSample = await sample(0);
       await assert.rejects(probeClient.query("SELECT * FROM public.endpoint_monitors"), error => error.code === "42501");
       await assert.rejects(persistEndpointObservation(probeClient, { ...probeTarget, workspace: "other" }, failureSample),
@@ -699,6 +716,14 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.equal(page.url(), alertUrl);
       assert.equal(await endpointAlerts.getByRole("link", { name: "Review endpoint RCA" }).count(), 1);
       const detectedRca = await endpointAlerts.getByRole("link", { name: "Review endpoint RCA" }).getAttribute("href");
+      for (const { tab, url, row } of incidentViews) {
+        await tab.bringToFront();
+        await tab.clock.fastForward(15_100);
+        await row.getByText("detected", { exact: true }).waitFor();
+        assert.equal(await row.getByRole("link", { name: "Review saved RCA" }).getAttribute("href"), detectedRca);
+        assert.equal(tab.url(), url);
+        await tab.close();
+      }
       await page.goto(restartedProduction.origin + "/incidents?project=gcp-fixture-project");
       const savedSection = page.getByRole("region", { name: "Saved incidents · Spacical Interiors" });
       const detectedRow = savedSection.getByRole("listitem").filter({ hasText: "Public endpoint failure · spacical-interiors" });

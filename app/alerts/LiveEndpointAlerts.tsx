@@ -1,59 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useVisiblePoll } from "@/components/useVisiblePoll";
 import type { ProjectInvestigation } from "@/lib/project-history";
 import { formatCentralDateTime } from "@/lib/time";
-
-const refreshInterval = 15_000;
 
 export function LiveEndpointAlerts({ workspace, label, initialInvestigations }: {
   workspace: string;
   label: string;
   initialInvestigations: ProjectInvestigation[] | null;
 }) {
-  const [investigations, setInvestigations] = useState(initialInvestigations);
-  const [refreshFailed, setRefreshFailed] = useState(false);
-
-  useEffect(() => {
-    let disposed = false;
-    let timer: number;
-    let active: AbortController | undefined;
-
-    async function refresh() {
-      if (!document.hidden) {
-        const request = new AbortController();
-        active = request;
-        const deadline = window.setTimeout(() => request.abort(), 9000);
-        try {
-          const url = "/api/project-endpoint-alerts?" + new URLSearchParams({ workspace });
-          const response = await fetch(url, {
-            cache: "no-store",
-            signal: request.signal,
-          });
-          if (!response.ok) throw new Error("Endpoint alert refresh failed");
-          const data: { investigations: ProjectInvestigation[] } = await response.json();
-          if (!disposed) {
-            setInvestigations(data.investigations);
-            setRefreshFailed(false);
-          }
-        } catch {
-          if (!disposed) setRefreshFailed(true);
-        } finally {
-          window.clearTimeout(deadline);
-          active = undefined;
-        }
-      }
-      if (!disposed) timer = window.setTimeout(refresh, refreshInterval);
-    }
-
-    timer = window.setTimeout(refresh, refreshInterval);
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-      active?.abort();
-    };
-  }, [workspace]);
+  const url = "/api/project-endpoint-alerts?" + new URLSearchParams({ workspace });
+  const { data: investigations, refreshFailed } = useVisiblePoll<ProjectInvestigation>(url, "investigations", initialInvestigations);
 
   return <section className="panel" aria-labelledby={`endpoint-alerts-${workspace}`}>
     <div className="panel-title">
