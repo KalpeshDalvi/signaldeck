@@ -153,10 +153,13 @@ async function readProjectArchive(url, req, res) {
     `SELECT id, source_event_id, source_event_at, captured_at, resource_name,
             CASE WHEN payload->>'provider' = 'cloud_run' THEN 'cloud_run_request'
                  WHEN payload->>'provider' = 'endpoint_probe' THEN 'endpoint_probe'
+                 WHEN source_type = 'deployment_change' AND payload->>'provider' = 'cloud_run_audit' THEN 'cloud_run_audit'
                  ELSE source_type END AS source_type,
             CASE WHEN payload->>'provider' = 'cloud_run'
                  THEN 'Cloud Run request returned HTTP ' || (payload->>'status_code')
                  WHEN payload->>'provider' = 'endpoint_probe' THEN summary
+                 WHEN source_type = 'deployment_change' AND payload->>'provider' = 'cloud_run_audit'
+                 THEN 'Cloud Run audit recorded a service update enabling IAP'
                  ELSE 'Preserved source record' END AS summary,
             CASE WHEN payload->>'provider' = 'cloud_run' THEN jsonb_strip_nulls(jsonb_build_object(
               'project', payload->'project', 'region', payload->'region', 'service', payload->'service',
@@ -165,6 +168,10 @@ async function readProjectArchive(url, req, res) {
             )) WHEN payload->>'provider' = 'endpoint_probe' THEN jsonb_strip_nulls(jsonb_build_object(
               'status_code', payload->'status_code', 'diagnostic', payload->'diagnostic',
               'duration_ms', payload->'duration_ms'
+            )) WHEN source_type = 'deployment_change' AND payload->>'provider' = 'cloud_run_audit' THEN jsonb_strip_nulls(jsonb_build_object(
+              'project', payload->'project', 'region', payload->'region', 'service', payload->'service',
+              'provider_insert_id', payload->'provider_insert_id', 'method', payload->'method',
+              'iap_enabled', payload->'iap_enabled'
             )) ELSE jsonb_strip_nulls(jsonb_build_object(
               'trace_id', payload->'trace_id', 'span_id', payload->'span_id', 'status_code', payload->'status_code',
               'desired_replicas', payload->'desired_replicas', 'ready_replicas', payload->'ready_replicas'

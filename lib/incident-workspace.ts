@@ -11,7 +11,7 @@ export type EvidenceStep = {
   recordIds: string[];
 };
 
-const changeTypes = new Set(["k8s_audit", "deployment", "audit_log"]);
+const changeTypes = new Set(["k8s_audit", "deployment", "deployment_change", "audit_log", "cloud_run_audit"]);
 
 export function investigationSteps(record: ArchivedInvestigation, evidence: ArchivedEvidence[]): EvidenceStep[] {
   const changes: ArchivedEvidence[] = [];

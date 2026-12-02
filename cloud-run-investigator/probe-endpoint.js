@@ -1,4 +1,5 @@
 import pg from "pg";
+import { captureEndpointAudit, endpointAuditTarget } from "./endpoint-audit.js";
 import { endpointTarget, observeEndpoint, persistEndpointObservation } from "./endpoint-probe.js";
 
 async function main() {
@@ -20,6 +21,15 @@ async function main() {
   try {
     const result = await persistEndpointObservation(client, target, observation);
     console.log(JSON.stringify({ diagnostic: observation.diagnostic, outcome: result }));
+
+    try {
+      const auditTarget = endpointAuditTarget(target);
+      if (auditTarget && await captureEndpointAudit(client, auditTarget)) {
+        console.log("Archived preceding Cloud Run IAP configuration evidence");
+      }
+    } catch {
+      console.error("Endpoint audit enrichment unavailable. The probe result was saved.");
+    }
   } finally {
     await client.end();
   }

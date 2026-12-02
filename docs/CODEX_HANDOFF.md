@@ -2,6 +2,18 @@
 
 **Latest verified checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
 
+## 2026-12-02 Central cross-layer RCA checkpoint
+
+**Verified live evidence, read-only.** Replaying the new Cloud Logging query with the operator's existing read access matched the Spacical Interiors Cloud Run Admin Activity record at 2026-12-01 10:52:18.380902 PM CST. The external probe observed the IAP OAuth 502 at 10:53:44.026 PM CST. The query response included the original entry ID, timestamp and resource labels. The audit entry recorded a successful service update enabling IAP. A separate request-log query between the update and recovery returned three HTTP 200 records with trace references. The same bounded query for container logs with ERROR severity returned zero records. These observations explain the need for a public-edge signal. Attribution of the initiating change and actor remains unverified. [Original incident timing](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7335559882)
+
+**Implemented as a release candidate.** The endpoint job can add the matching audit record to the durable RCA after saving its probe result. Migration 013 restricts enrichment to registered endpoint scopes and the existing procedure-only role. The change remains reviewable by original source ID. This candidate is limited to the recorded Cloud Run v1 operation and a 15-minute preceding window. [Release and rollback procedure](product-architecture-and-release.md#candidate-cloud-run-iap-change-evidence)
+
+**Verified locally.** The standalone build and disposable PostgreSQL browser scenario passed. The browser exercised incident creation, a delayed audit result, concurrent replay, original source display, unchanged attribution, scope rejection and recovery. Unit tests cover ambiguous and out-of-scope source records.
+
+**Release pending.** The scoped Cloud Logging view, view-level access, migration 013 and Cloud Run revisions require explicit approval. Runtime verification needs a scoped historical read and an authorized incident. Keep Vertex AI disabled.
+
+**Next coverage gaps.** Connect Spacical container error logs through the existing scoped reader capability and verify exact request and trace joins. For the GKE masquerading case, use the dedicated evidence credential and an approved isolated drill to validate real pod, firewall and incident-time policy evidence. Review passive network evidence separately when a node-side control is unavailable.
+
 ## 2026-11-30 Central production archive checkpoint
 
 **Verified live, read-only.** Spacical Interiors was ready with 100% of traffic on `spacical-interiors-00002-cs5`. Its approved request-log view returned four HTTP 5xx responses over seven days. Two 502 responses occurred on November 28 and two 500 responses on November 25. The entries contained no recognized Cloud Run failure diagnostic. The two November 25 requests completed in 49–64 ms and had same-instance syntax errors during their request intervals. Both November 28 requests took about 301 seconds against a 300-second revision timeout, with same-instance type errors around 1.1 seconds after they started. The nearby error records lack exact request trace links. These observations leave the historical cause and outage duration unresolved. The deployed request view covers request entries. Nearby application errors were checked separately by the operator.
