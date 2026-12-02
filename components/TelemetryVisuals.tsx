@@ -4,6 +4,9 @@ import { SIGNALDECK_TIME_ZONE } from "@/lib/time";
 const clock = new Intl.DateTimeFormat("en-US", {
   timeZone: SIGNALDECK_TIME_ZONE, hour: "numeric", minute: "2-digit",
 });
+const secondsClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: SIGNALDECK_TIME_ZONE, hour: "numeric", minute: "2-digit", second: "2-digit",
+});
 const BUCKETS = 12;
 
 export type VisualTone = "healthy" | "danger" | "warning" | "info" | "neutral" | "violet";
@@ -75,7 +78,7 @@ export function ReadinessBar({ ready, desired }: { ready: number; desired: numbe
 }
 
 export function TimeVolume({
-  id, title, points, unit, failedLabel, neutralLabel, bucketMinutes = 5, link,
+  id, title, points, unit, failedLabel, neutralLabel, bucketMinutes = 5, link, range,
 }: {
   id: string;
   title: string;
@@ -85,15 +88,17 @@ export function TimeVolume({
   neutralLabel: string;
   bucketMinutes?: number;
   link?: { href: string; label: string };
+  range?: { start: number; end: number; description: string; emptyMessage: string };
 }) {
-  const now = Date.now();
-  const bucketMs = bucketMinutes * 60_000;
+  const end = range?.end ?? Date.now();
   const minutes = bucketMinutes * BUCKETS;
-  const start = now - BUCKETS * bucketMs;
+  const start = range?.start ?? end - minutes * 60_000;
+  const bucketMs = Math.max(1, (end - start) / BUCKETS);
+  const timeFormat = end - start < 4 * 60_000 ? secondsClock : clock;
   const buckets = Array.from({ length: BUCKETS }, () => ({ errors: 0, other: 0 }));
   for (const point of points) {
     const time = Date.parse(point.at);
-    if (!Number.isFinite(time) || time < start || time > now) continue;
+    if (!Number.isFinite(time) || time < start || time > end) continue;
     const bucket = buckets[Math.min(BUCKETS - 1, Math.floor((time - start) / bucketMs))];
     if (point.failed) bucket.errors++;
     else bucket.other++;
@@ -108,7 +113,7 @@ export function TimeVolume({
   return (
     <article className="panel visual-time-volume" aria-labelledby={id}>
       <div className="panel-title">
-        <div><h2 id={id}>{title}</h2><p>Past {horizon} · {interval} buckets · Central time</p></div>
+        <div><h2 id={id}>{title}</h2><p>{range?.description ?? `Past ${horizon} · ${interval} buckets · Central time`}</p></div>
         {link && <Link className="visual-panel-link" href={link.href}>{link.label} <span aria-hidden="true">↗</span></Link>}
       </div>
       {total ? (
@@ -122,7 +127,7 @@ export function TimeVolume({
             <div className="activity-plot">
               <div className="activity-bars">
                 {buckets.map((bucket, index) => {
-                  const period = clock.format(start + index * bucketMs);
+                  const period = timeFormat.format(start + index * bucketMs);
                   const count = bucket.errors + bucket.other;
                   if (!count) return <div className="activity-column" key={index} />;
                   return (
@@ -138,7 +143,7 @@ export function TimeVolume({
                 })}
               </div>
               <div className="activity-time" aria-hidden="true">
-                {[0, 3, 6, 9, 12].map(index => <span key={index}>{clock.format(start + index * bucketMs)}</span>)}
+                {[0, 3, 6, 9, 12].map(index => <span key={index}>{timeFormat.format(Math.min(end, start + index * bucketMs))}</span>)}
               </div>
             </div>
           </div>
@@ -147,7 +152,7 @@ export function TimeVolume({
             <span><i className="activity-errors" />{failedLabel}</span>
           </div>
         </div>
-      ) : <p className="visual-empty">No {unit} were returned for the past {horizon}.</p>}
+      ) : <p className="visual-empty">{range?.emptyMessage ?? `No ${unit} were returned for the past ${horizon}.`}</p>}
     </article>
   );
 }

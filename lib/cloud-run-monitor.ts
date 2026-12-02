@@ -195,6 +195,7 @@ export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly 
   return {
     status: "available" as const,
     requests: errorsOnly ? requests.filter(request => request.status >= 500) : requests,
+    window: { start: now.getTime() - windowMs, end: now.getTime() },
     more: Boolean(result.page.nextPageToken),
   };
 }

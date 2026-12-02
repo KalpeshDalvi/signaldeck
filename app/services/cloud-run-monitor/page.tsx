@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/AppShell";
-import { CountMix, TimeVolume } from "@/components/TelemetryVisuals";
+import { CloudRunRequestActivity } from "@/components/CloudRunRequestActivity";
+import { CountMix } from "@/components/TelemetryVisuals";
 import { formatDuration, percentile } from "@/lib/analytics";
 import { cloudRunMonitorHref, cloudRunMonitorTargets, groupCloudRunTargets, readCloudRunRequests, selectCloudRunTarget } from "@/lib/cloud-run-monitor";
 import { formatCentralDateTime } from "@/lib/time";
@@ -47,9 +48,7 @@ export default async function CloudRunMonitorPage({ searchParams }: {
         <article><span>P95 response time in sample</span><strong>{durations.length ? formatDuration(percentile(durations, 95)) : "—"}</strong></article>
       </div>
       {requests.length > 0 && <div className="visual-grid">
-        <TimeVolume id="cloud-run-request-activity" title="Request activity" unit="requests" bucketMinutes={120}
-          failedLabel="Server errors" neutralLabel="Other responses"
-          points={requests.map(request => ({ at: request.timestamp, failed: request.status >= 500 }))} />
+        <CloudRunRequestActivity id="cloud-run-request-activity" title="Request activity" sample={result} failedLabel="Server errors" />
         <CountMix title="HTTP responses" description="Status groups in the displayed request sample" entries={[
           { label: "1xx information", count: requests.filter(request => request.status < 200).length, tone: "neutral" },
           { label: "2xx success", count: requests.filter(request => request.status >= 200 && request.status < 300).length, tone: "healthy" },
@@ -73,7 +72,8 @@ export default async function CloudRunMonitorPage({ searchParams }: {
               <td>{request.revision}</td>
             </tr>)}</tbody>
           </table>
-        </div> : <p>{errorsOnly ? "No server errors were returned in the past 24 hours." : "No request records were returned in the past 24 hours."}</p>}
+        </div> : <p>{result.more ? "Cloud Logging returned an incomplete page with no displayable requests." :
+          errorsOnly ? "No server errors were returned in the past 24 hours." : "No request records were returned in the past 24 hours."}</p>}
       </article>
     </> : <article className="panel empty-state">
       <h2>Request logs unavailable</h2>

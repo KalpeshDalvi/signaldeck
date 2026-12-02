@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
+import { CloudRunRequestActivity } from "@/components/CloudRunRequestActivity";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectLiveRefresh } from "@/components/ProjectLiveRefresh";
 import { IncidentRows } from "@/components/ProjectHistory";
@@ -288,9 +289,8 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
       <div><span>HTTP 5xx in sample</span><strong>{failures.length}</strong></div>
       <div><span>P95 latency in sample</span><strong>{durations.length ? formatDuration(percentile(durations, 95)) : "—"}</strong></div>
     </div>
-    <TimeVolume id={`${source.id}-activity`} title="Cloud Run request activity" unit="requests" bucketMinutes={120}
-      points={rows.map(row => ({ at: row.timestamp, failed: row.status >= 500 }))}
-      failedLabel="HTTP 5xx" neutralLabel="Other responses"
+    <CloudRunRequestActivity id={`${source.id}-activity`} title="Cloud Run request activity" sample={requests}
+      failedLabel="HTTP 5xx"
       link={{ href: cloudRunMonitorHref(source.target.id), label: "View requests" }} />
   </>;
 }
