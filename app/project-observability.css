@@ -10,6 +10,14 @@
   gap: 16px;
 }
 
+.project-incident-panels {
+  margin-bottom: 16px;
+}
+
+.project-incident-panels .panel-title {
+  flex-wrap: wrap;
+}
+
 .project-observation {
   min-width: 0;
   padding: 16px;

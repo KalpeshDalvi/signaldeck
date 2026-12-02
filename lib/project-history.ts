@@ -8,7 +8,7 @@ export type ProjectArchiveScope = {
   label: string;
   labDashboard?: URL;
 };
-type ProjectIncident = IncidentHistoryEntry & { investigation_id: string | null };
+export type ProjectIncident = IncidentHistoryEntry & { investigation_id: string | null };
 export type ProjectInvestigation = Pick<ArchivedInvestigation, "id" | "incident_at" | "impacted_service" | "environment" | "status"> & {
   has_verified_mechanism: boolean;
   finding: string | null;
@@ -93,6 +93,4 @@ export async function getProjectInvestigation(scope: string, id: string) {
   return read<{ investigation: ArchivedInvestigation; evidence: ArchivedEvidence[] }>(`/v1/project-investigations/${id}`, scope);
 }
 
-export function projectInvestigationHref(scope: string, id: string, postmortem = false) {
-  return `/investigations/${encodeURIComponent(id)}${postmortem ? "/postmortem" : ""}?workspace=${encodeURIComponent(scope)}`;
-}
+export { projectInvestigationHref } from "./project-history-links";

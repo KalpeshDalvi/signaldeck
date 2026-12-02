@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
 import { ProjectPicker } from "@/components/ProjectPicker";
-import { CountMix } from "@/components/TelemetryVisuals";
+import { ProjectIncidentRows } from "@/components/ProjectIncidentRows";
 import { groupAlertProjects, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
 import { listProjectAvailability, listProjectIncidents, listProjectInvestigations, projectArchiveScopes, projectInvestigationHref, type ProjectArchiveScope } from "@/lib/project-history";
 import { formatCentralDateTime } from "@/lib/time";
@@ -43,31 +43,11 @@ export function ProjectHistory({ sources, project, page }: {
   </>;
 }
 
-export async function IncidentRows({ scope }: { scope: ProjectArchiveScope }) {
+export async function IncidentRows({ scope, live = false, compact = false }: { scope: ProjectArchiveScope; live?: boolean; compact?: boolean }) {
   const result = await listProjectIncidents(scope.workspace);
-  if (result.status !== "ok" || !Array.isArray(result.data.incidents)) return <p role="status">Incident history is unavailable for this project.</p>;
-  const incidents = result.data.incidents;
-  if (!incidents.length) return <p>No saved incidents for this project.</p>;
-  return <>
-    <CountMix inline title="Response stages" description="Lifecycle status of saved incidents." entries={[
-      { label: "Detected", count: incidents.filter(item => item.status === "detected").length, tone: "warning" },
-      { label: "Investigating", count: incidents.filter(item => item.status === "investigating").length, tone: "info" },
-      { label: "Mitigated", count: incidents.filter(item => item.status === "mitigated").length, tone: "violet" },
-      { label: "Resolved", count: incidents.filter(item => item.status === "resolved").length, tone: "healthy" },
-    ]} />
-    <ul className="list project-observation-list">
-      {incidents.map(incident => <li className="alert-card" key={incident.id}>
-        <span className="pill info">{incident.status}</span>
-        <div><strong>{incident.title}</strong>
-          <p>{incident.severity} · {incident.owner || "Unassigned"} · {formatCentralDateTime(incident.updated_at)}</p>
-        </div>
-        <div className="project-history-actions">
-          {incident.investigation_id && <Link href={projectInvestigationHref(scope.workspace, incident.investigation_id)} prefetch={false}>Review saved RCA</Link>}
-          {scope.labDashboard && <Link href={new URL(`/incidents/${incident.id}`, scope.labDashboard).href} prefetch={false}>Open response</Link>}
-        </div>
-      </li>)}
-    </ul>
-  </>;
+  const initial = result.status === "ok" && Array.isArray(result.data.incidents) ? result.data.incidents : null;
+  return <ProjectIncidentRows workspace={scope.workspace} labDashboard={scope.labDashboard?.href}
+    initial={initial} live={live} compact={compact} />;
 }
 
 async function InvestigationRows({ scope }: { scope: ProjectArchiveScope }) {
