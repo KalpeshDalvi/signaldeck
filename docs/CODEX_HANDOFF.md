@@ -336,6 +336,13 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 
 **Release pending.** The application preview, dedicated container log view and dashboard revisions require explicit approval. This candidate needs no shared migration. The GKE test needs approved isolated target, firewall logging and scoped network evidence submission. Preserve existing application revisions and authorized workloads. Keep Vertex AI disabled. [Procedures](product-architecture-and-release.md#cloud-run-application-log-and-trace-correlation)
 
+### Application and GKE runtime verification · December 2, 2026 Central
+
+- The signed-in production dashboard now routes all traffic to `signaldeck-production-cross-layer-v1`, built from `aa78bc4`. The only environment change is a Spacical-only Cloud Logging stderr view. The view grants access solely to the dashboard runtime identity. IAP remained enabled. Traffic rollback is `signaldeck-production-incident-workspace-v1`.
+- A zero-traffic Spacical preview returned HTTP 200 on its homepage and HTTP 503 on the temporary drill route. One native Cloud Run request record and two structured stderr records shared the exact trace. The signed-in canonical dashboard matched both original log IDs to the failed request and exported span IDs, and opened the scoped waterfall. The preview tag was removed. The public homepage returned HTTP 200 with all app traffic on the existing revision. Customer-traffic activation of the structured log producer is still pending. [Drill evidence in production Logs](https://signaldeck-production-295916870482.us-central1.run.app/logs?project=gcp-signaldeck-lab-kd&service=spacical-interiors&at=2026-12-02T19%3A41%3A20.331Z)
+- The isolated Autopilot drill recorded a real Pod-sourced deny at 1:45:20 PM CST and a node-sourced allow with HTTP 200 from the same Pod and destination at 1:46:55 PM CST. The original firewall entry IDs are `1d4q6b8f33wr4f` and `12wju6mfsjpfh4`. The temporary NoSNAT comparison changed the disposition of the single disposable destination and the original GKE policy was restored. SignalDeck replayed the live records through its dedicated evidence route, disposable PostgreSQL, and the browser RCA to verify the mechanism and recovery. Live tenant ingest and archive were outside the isolated replay.
+- Native firewall records use `instance.vm_name`. PR #35 now queries and parses that field, accepts earlier fixtures that use `instance_name`, and rejects conflicting names. [Provider record format](https://docs.cloud.google.com/firewall/docs/vpc-log-format#instancedetails)
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**
