@@ -326,6 +326,16 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - Project Overview prioritizes active incidents by severity and keeps recent resolutions visible below them. The service panels show timestamps and coverage for Cloud Run request logs, application traces and configured public probes. Coverage describes the available sample.
 - Saved incident detail leads with the observed finding and recovery guidance. Its evidence path opens the preserved source records and carries the selected service and a bounded incident window into Cloud Run request logs and application traces. An unverified initiating change remains labeled separately. The reader adds scoped query support using existing grants. Promotion of the reader and dashboard requires explicit approval. Pilot detection timing is tracked separately in issue #7.
 
+### 2026-12-02 Central application and network evidence candidates
+
+**Application signal implemented and locally verified.** [Spacical PR #6](https://github.com/KalpeshDalvi/spacical-interiors/pull/6) emits opt-in structured logs for recorded failed server and dependency spans. An isolated build of the real app returned 200 on the homepage and 503 on a local-only drill route. Both emitted errors matched exact exported span IDs for the 503 request. SignalDeck joins scoped Cloud Run request and container logs to exact application spans and opens the matching waterfall. Request matching also requires the same revision and a unique result. The reader keeps only safe fields and source identifiers. Coverage follows the configured sampling rate and server instrumentation.
+
+**GKE evidence implemented.** An exact failed dependency span, instrumented Pod attempt and destination ingress denial can establish a firewall block from a single observed flow. The report cites the original provider record and leaves the effective GKE setting, initiating change and recovery unverified. The existing comparative path still requires the node-source control and matching incident-time policy to establish IP masquerading. The read-only lab snapshot succeeded. No isolated Compute Engine receiver or recent firewall log was visible in the lab project, so live fault and recovery verification remain pending.
+
+**Verified locally.** The disposable PostgreSQL and Chromium scenario showed the matched Cloud Run request, original log source and exact span. It opened the scoped trace waterfall. The same run ingested the GKE passive fixture through the dedicated route, displayed the correct verified boundary, and preserved the existing paired diagnoses. The replay and normalization tests passed.
+
+**Release pending.** The application preview, dedicated container log view and dashboard revisions require explicit approval. This candidate needs no shared migration. The GKE test needs approved isolated target, firewall logging and scoped network evidence submission. Preserve existing application revisions and authorized workloads. Keep Vertex AI disabled. [Procedures](product-architecture-and-release.md#cloud-run-application-log-and-trace-correlation)
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

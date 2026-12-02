@@ -7,6 +7,8 @@ const projects = new Map([
   ["status-portal", { id: "status-project", status: 500 }],
 ]);
 const original = globalThis.fetch;
+const appTraceId = process.env.TEST_CLOUD_RUN_TRACE_ID;
+const appSpanId = process.env.TEST_CLOUD_RUN_SPAN_ID;
 globalThis.fetch = async (input, options) => {
   const url = new URL(typeof input === "object" && "url" in input ? input.url : input);
   if (url.origin !== "https://logging.googleapis.com") return original(input, options);
@@ -28,14 +30,15 @@ globalThis.fetch = async (input, options) => {
     resource: { type: "cloud_run_revision", labels: {
       project_id: project.id, location: "us-central1", service_name: service, revision_name: service + "-fixture",
     } },
-    trace: `projects/${project.id}/traces/${service === "spacical-interiors" ? "0123456789abcdef0123456789abcdef" : "abcdef0123456789abcdef0123456789"}`,
+    trace: `projects/${project.id}/traces/${service === "spacical-interiors" && insertId !== "success"
+      ? appTraceId : "abcdef0123456789abcdef0123456789"}`,
     traceSampled: insertId === "failure",
     httpRequest: { status, latency: "0.125s", requestMethod: "GET" },
   });
   if (container) {
     assert.doesNotMatch(url.searchParams.get("fields"), /Payload/);
     const stderr = {
-      ...entry(500, service, "stderr"), severity: "ERROR",
+      ...entry(500, service, "stderr-event"), severity: "ERROR", spanId: appSpanId,
       logName: `projects/${project.id}/logs/run.googleapis.com%2Fstderr`,
       textPayload: "private fixture container body",
     };

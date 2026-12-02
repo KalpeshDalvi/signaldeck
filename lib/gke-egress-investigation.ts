@@ -67,8 +67,11 @@ function firewallDecision(decisions: Observation[], probe: Observation, tuple: F
     return candidate?.source === tuple.source && candidate.sourcePort === tuple.sourcePort &&
       candidate.destination === tuple.destination && candidate.destinationPort === tuple.destinationPort;
   });
-  return matching.length && matching.every(record => record.attributes["network.firewall.verdict"] === verdict)
-    ? matching[0] : null;
+  const first = matching[0];
+  return first && matching.every(record => record.attributes["network.firewall.verdict"] === verdict &&
+    firewallRule(record) === firewallRule(first) &&
+    record.attributes["network.firewall.allowed_source_cidr"] === first.attributes["network.firewall.allowed_source_cidr"])
+    ? first : null;
 }
 
 function firewallRule(record: Observation) {
@@ -85,10 +88,11 @@ export function investigateGkeEgress(
   failures: TelemetryRecord[],
 ): RootCauseInvestigation | null {
   const probes = observations(records, "signaldeck.network.egress_probe", "instrumented_probe");
-  if (probes.length < 2) return null;
+  if (!probes.length) return null;
   const decisions = observations(records, "signaldeck.network.firewall_decision", "gcp_firewall_log");
   const snapshots = observations(records, "signaldeck.gke.snat_snapshot", "gke_policy_read");
 
+  let deniedFlow: RootCauseInvestigation | null = null;
   for (const failed of probes) {
     const attrs = failed.attributes;
     const pod = ip(attrs["k8s.pod.ip"]);
@@ -105,8 +109,29 @@ export function investigateGkeEgress(
     if (!failedTrace?.id) continue;
 
     const denied = firewallDecision(decisions, failed, failedFlow, "DENY");
-    const cidr = denied?.attributes["network.firewall.allowed_source_cidr"];
-    if (!denied || typeof cidr !== "string" || contains(cidr, pod) !== false || contains(cidr, node) !== true) continue;
+    if (!denied) continue;
+    const cidr = denied.attributes["network.firewall.allowed_source_cidr"];
+    if (cidr === undefined && firewallRule(denied) && !deniedFlow) {
+      const endpoint = `${failedFlow.destination}:${failedFlow.destinationPort}`;
+      deniedFlow = {
+        source: "Network observations",
+        conclusion: "firewall_denied",
+        initiatingChange: "Unverified",
+        cause: "Destination firewall denied Pod traffic",
+        mechanism: `The failed dependency connection to ${endpoint} reached the destination firewall from Pod IP ${pod}. The firewall denied that TCP flow.`,
+        recovery: "Check the recorded ingress rule and the approved source range before making a change.",
+        permanentFix: "Review the effective GKE egress source policy and intended firewall access for this destination.",
+        prevention: "Check the observed egress source after changes to GKE network policy or firewall rules.",
+        validation: "Retry the affected Pod request and verify the destination firewall allows the expected source.",
+        evidence: [
+          evidence({ ...failedTrace, id: failedTrace.id }, "Failed dependency span matched by trace, span, and destination."),
+          evidence(failed, "Instrumented Pod connection timed out."),
+          evidence(denied, "Destination ingress firewall denied the same TCP flow."),
+        ],
+        limitations: "The node-source control, effective masquerading policy and initiating change remain unverified.",
+      };
+    }
+    if (typeof cidr !== "string" || contains(cidr, pod) !== false || contains(cidr, node) !== true) continue;
 
     for (const control of probes) {
       const elapsed = Date.parse(control.observed_at) - Date.parse(failed.observed_at);
@@ -222,5 +247,5 @@ export function investigateGkeEgress(
       };
     }
   }
-  return null;
+  return deniedFlow;
 }

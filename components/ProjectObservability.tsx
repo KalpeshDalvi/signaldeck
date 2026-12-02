@@ -9,7 +9,7 @@ import { IncidentRows } from "@/components/ProjectHistory";
 import { CountMix, RankedBars, TimeVolume } from "@/components/TelemetryVisuals";
 import { TraceWaterfall } from "@/components/TraceWaterfall";
 import { formatDuration, percentile } from "@/lib/analytics";
-import { cloudRunMonitorHref, type CloudRunRequest } from "@/lib/cloud-run-monitor";
+import { cloudRunMonitorHref, correlateCloudRunLogs, type CloudRunRequest } from "@/lib/cloud-run-monitor";
 import { groupAlertProjects, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
 import { projectArchiveScopes } from "@/lib/project-history";
 import { projectTraceRanges, readProjectObservations, type ProjectObservation, type ProjectView } from "@/lib/project-observability";
@@ -297,11 +297,21 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
     <h3>Container logs</h3>
     {containerLogs?.status === "available" ? <>
       {containerLogs.logs.length ? <ul className="list project-observation-list">
-        {containerLogs.logs.slice(0, 30).map(log => <li key={log.id} className="alert-card">
+        {correlateCloudRunLogs(source.target, containerLogs.logs.slice(0, 30),
+          requests.status === "available" ? requests.requests : [],
+          observation.appSpans?.status === "available" ? observation.appSpans.records : [],
+        ).map(({ log, request, span }) => <li key={log.id} className="alert-card">
           <span className={`pill ${["ERROR", "CRITICAL", "ALERT", "EMERGENCY"].includes(log.severity) ? "critical" : "info"}`}>{log.severity}</span>
           <div><strong>{log.stream}</strong>
             <p>{log.revision} · <time dateTime={log.timestamp}>{formatCentralDateTime(log.timestamp)}</time></p>
+            {request && <p>Matched {request.method ? request.method + " " : ""}request · HTTP {request.status}
+              {" · "}<time dateTime={request.timestamp}>{formatCentralDateTime(request.timestamp)}</time></p>}
+            {span ? <p>Matched span <code>{span.span_id}</code> · Log source <code>{log.sourceId}</code></p>
+              : log.traceId && <p>Trace recorded. A matching span is unavailable in this sample.</p>}
           </div>
+          {span && <Link href={viewHref("traces", [`gcp-${source.target.project}`], {
+            service: source.target.service, trace: span.trace_id, at: new Date(log.timestamp).toISOString(),
+          })} prefetch={false}>Open matched trace</Link>}
         </li>)}
       </ul> : <p>No container log records in this time range.</p>}
       <a href={`https://console.cloud.google.com/run/detail/${source.target.region}/${source.target.service}/logs?project=${encodeURIComponent(source.target.project)}`}>Open original logs in Google Cloud</a>

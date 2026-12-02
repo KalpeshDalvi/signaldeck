@@ -24,7 +24,7 @@ export function validateAttempts(input) {
     if (typeof fields !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(fields)) throw new Error("Invalid destination firewall scope");
   }
   const identity = ["cluster", "node", "podUid", "namespace", "service", "environment"];
-  for (const attempt of [failed, control]) {
+  for (const attempt of control === undefined ? [failed] : [failed, control]) {
     if (!attempt || !identity.every(key => token(attempt[key])) ||
         ![attempt.podIp, attempt.nodeIp, attempt.destIp].every(isIPv4) || attempt.podIp === attempt.nodeIp ||
         !port(attempt.sourcePort) || !port(attempt.destPort) ||
@@ -32,9 +32,12 @@ export function validateAttempts(input) {
       throw new Error("Invalid instrumented TCP attempt");
     }
   }
+  if (failed.result !== "timeout") throw new Error("Invalid failed TCP observation");
+  if (control === undefined) return { failed, control, receiver };
+
   const elapsed = Date.parse(control.at) - Date.parse(failed.at);
   if (![...identity, "podIp", "nodeIp", "destIp", "destPort"].every(key => failed[key] === control[key]) ||
-      failed.traceId === control.traceId || failed.result !== "timeout" || control.result !== "connected" ||
+      failed.traceId === control.traceId || control.result !== "connected" ||
       elapsed <= 0 || elapsed > POLICY_MS) throw new Error("TCP observations do not describe a comparable failed attempt and control");
   return { failed, control, receiver };
 }
@@ -81,11 +84,41 @@ function record(name, reference, message, at, attempt, attributes = {}, linked =
   };
 }
 
+function networkPayload(attempt, logs) {
+  return { resourceLogs: [{
+    resource: { attributes: Object.entries({ "service.name": attempt.service, "deployment.environment": attempt.environment }).map(attribute) },
+    scopeLogs: [{ logRecords: logs }],
+  }] };
+}
+
+function connectionRecords(attempt, entry, verdict, receiver, cidr) {
+  const connection = entry.jsonPayload.connection;
+  const flow = {
+    "network.transport": "tcp", "source.address": connection.src_ip, "source.port": connection.src_port,
+    "destination.address": attempt.destIp, "destination.port": attempt.destPort,
+  };
+  return [
+    record("signaldeck.network.egress_probe", `otlp:${attempt.traceId}:${attempt.spanId}`,
+      "Instrumented TCP attempt matched the destination firewall tuple", attempt.at, attempt, {
+        ...flow, "k8s.pod.uid": attempt.podUid, "k8s.pod.ip": attempt.podIp, "k8s.node.ip": attempt.nodeIp,
+        "network.probe.result": attempt.result,
+      }, true),
+    record("signaldeck.network.firewall_decision", `gcp-firewall:${receiver.project}:${entry.insertId}`,
+      "Destination ingress firewall decision", entry.timestamp, attempt, {
+        ...flow, "network.firewall.verdict": verdict, "gcp.firewall.rule": entry.jsonPayload.rule_details.reference,
+        ...(cidr ? { "network.firewall.allowed_source_cidr": cidr } : {}),
+      }),
+  ];
+}
+
 /** Transform exact destination-side firewall records and a pre-failure API snapshot into OTLP observations. */
 export function buildEgressEvidence(input, entries, snapshot) {
   const { failed, control, receiver } = validateAttempts(input);
   if (!Array.isArray(entries) || entries.length > 200) throw new Error("Firewall evidence result is incomplete or out of bounds");
   const denied = decision(entries, receiver, failed, failed.podIp, "DENY");
+  if (!control) return denied
+    ? { status: "firewall_denied", payload: networkPayload(failed, connectionRecords(failed, denied, "DENY", receiver)) }
+    : { status: "missing_firewall_deny", payload: null };
   const allowed = decision(entries, receiver, control, control.nodeIp, "ALLOW");
   if (!denied || !allowed) return { status: "missing_firewall_pair", payload: null };
 
@@ -97,24 +130,10 @@ export function buildEgressEvidence(input, entries, snapshot) {
   const cidr = ranges.find(range => cidrContains(range, control.nodeIp) === true);
   if (!cidr) return { status: "unverified_firewall_source_range", payload: null };
 
-  const logs = [];
-  for (const [attempt, entry, verdict] of [[failed, denied, "DENY"], [control, allowed, "ALLOW"]]) {
-    const connection = entry.jsonPayload.connection;
-    const flow = {
-      "network.transport": "tcp", "source.address": connection.src_ip, "source.port": connection.src_port,
-      "destination.address": attempt.destIp, "destination.port": attempt.destPort,
-    };
-    logs.push(record("signaldeck.network.egress_probe", `otlp:${attempt.traceId}:${attempt.spanId}`,
-      "Instrumented TCP attempt matched the destination firewall tuple", attempt.at, attempt, {
-        ...flow, "k8s.pod.uid": attempt.podUid, "k8s.pod.ip": attempt.podIp, "k8s.node.ip": attempt.nodeIp,
-        "network.probe.result": attempt.result,
-      }, true));
-    logs.push(record("signaldeck.network.firewall_decision", `gcp-firewall:${receiver.project}:${entry.insertId}`,
-      "Destination ingress firewall decision", entry.timestamp, attempt, {
-        ...flow, "network.firewall.verdict": verdict, "network.firewall.allowed_source_cidr": cidr,
-        "gcp.firewall.rule": entry.jsonPayload.rule_details.reference,
-      }));
-  }
+  const logs = [
+    ...connectionRecords(failed, denied, "DENY", receiver, cidr),
+    ...connectionRecords(control, allowed, "ALLOW", receiver, cidr),
+  ];
 
   const age = validTime(snapshot?.capturedAt) ? Date.parse(failed.at) - Date.parse(snapshot.capturedAt) : -1;
   const match = snapshot?.autopilot === true && snapshot.cluster === failed.cluster &&
@@ -133,9 +152,6 @@ export function buildEgressEvidence(input, entries, snapshot) {
   }
   return {
     status: match ? "policy_observed" : "firewall_pair_only",
-    payload: { resourceLogs: [{
-      resource: { attributes: Object.entries({ "service.name": failed.service, "deployment.environment": failed.environment }).map(attribute) },
-      scopeLogs: [{ logRecords: logs }],
-    }] },
+    payload: networkPayload(failed, logs),
   };
 }

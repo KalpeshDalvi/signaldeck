@@ -105,7 +105,7 @@ async function readProjectSpans(source: Lab, minutes: number, appWorkspace?: str
 
 export async function readProjectObservations(sources: AlertSource[], view: ProjectView, minutes: number, range?: ObservationRange, trace?: string) {
   const observations: ProjectObservation[] = [];
-  const reader = view === "traces" || view === "overview"
+  const reader = view === "traces" || view === "overview" || view === "logs"
     ? alertSources().find((source): source is Lab => source.kind === "archive") : undefined;
   const appWorkspace = process.env.SIGNALDECK_APP_SPANS_WORKSPACE;
   const overviewWorkspaces = new Map<string, ReturnType<typeof listProjectAvailability>>();
@@ -125,7 +125,7 @@ export async function readProjectObservations(sources: AlertSource[], view: Proj
           readCloudRunRequests(source.target, { errorsOnly: view === "incidents" || view === "correlation",
             minutes: view === "logs" || view === "traces" ? minutes : 1440, range }),
           view === "logs" ? readCloudRunContainerLogs(source.target, minutes, range) : null,
-          reader && appWorkspace && source.target.archiveWorkspace === appWorkspace
+          reader && appWorkspace && source.target.archiveWorkspace === appWorkspace && (view !== "logs" || source.target.containerLogView)
             ? readProjectSpans(reader, minutes, appWorkspace, range, trace) : null,
           endpointChecks(source.target.archiveWorkspace),
         ]);

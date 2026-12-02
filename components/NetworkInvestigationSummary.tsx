@@ -17,7 +17,9 @@ export function NetworkInvestigationSummary({ finding, service, dependency, envi
         {comparison && <a className="rca-evidence-link" href="#traffic-diagram">View traffic diagram</a>}
       </div>
       <h3>{service} could not reach {dependency ?? "a dependency"}</h3>
-      <p className="rca-summary-lead">The firewall blocked the request because it came from the Pod’s IP address.</p>
+      <p className="rca-summary-lead">{comparison
+        ? "The firewall blocked the request because it came from the Pod’s IP address."
+        : "The destination firewall denied the failed TCP connection from the Pod IP."}</p>
       <dl className="rca-summary-findings">
         <div>
           <dt>Why it happened</dt>
@@ -27,9 +29,11 @@ export function NetworkInvestigationSummary({ finding, service, dependency, envi
         </div>
         <div>
           <dt>What worked in the test</dt>
-          <dd>{finding.applicationControlPassed
-            ? "The firewall accepted the node’s IP address, and the same application request succeeded."
-            : "The connection worked using the node’s IP address. Application recovery still needs a check."}</dd>
+          <dd>{comparison
+            ? finding.applicationControlPassed
+              ? "The firewall accepted the node’s IP address, and the same application request succeeded."
+              : "The connection worked using the node’s IP address. Application recovery still needs a check."
+            : "Node-source connectivity and application recovery are unverified."}</dd>
         </div>
         <div>
           <dt>What to check next</dt>
@@ -39,15 +43,11 @@ export function NetworkInvestigationSummary({ finding, service, dependency, envi
         </div>
       </dl>
       <p className="rca-summary-change"><strong>What started it</strong> The change that led to the failure is still unknown.</p>
-      {comparison && (
-        <>
-          <NetworkTrafficDiagram comparison={comparison} />
-          <details className="rca-disclosure">
-            <summary>Open technical RCA</summary>
-            <NetworkInvestigationReport finding={finding} comparison={comparison} environment={environment} />
-          </details>
-        </>
-      )}
+      {comparison && <NetworkTrafficDiagram comparison={comparison} />}
+      <details className="rca-disclosure">
+        <summary>Open technical RCA</summary>
+        <NetworkInvestigationReport finding={finding} comparison={comparison} environment={environment} />
+      </details>
     </article>
   );
 }
