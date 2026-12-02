@@ -24,7 +24,7 @@ export type NetworkComparison = {
 
 export type RootCauseInvestigation = {
   source: "Kubernetes" | "Application logs" | "Network observations";
-  conclusion?: "firewall_mismatch" | "policy_corroborated";
+  conclusion?: "firewall_denied" | "firewall_mismatch" | "policy_corroborated";
   initiatingChange?: "Unverified";
   applicationControlPassed?: boolean;
   networkComparison?: NetworkComparison;

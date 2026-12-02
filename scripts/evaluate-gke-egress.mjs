@@ -35,18 +35,19 @@ try {
   if (labels.size !== inputs.size || [...labels.keys()].some(id => !inputs.has(id))) {
     throw new Error("Evidence and labels must have the same case IDs");
   }
-  let corroborated = 0, correct = 0, trueMechanism = 0, partial = 0;
+  let corroborated = 0, correct = 0, trueMechanism = 0, partial = 0, denied = 0;
   for (const [id, label] of labels) {
     if (!["autopilot_no_snat", "other"].includes(label.mechanism)) throw new Error("Unsupported responder label");
     if (label.mechanism === "autopilot_no_snat") trueMechanism++;
     if (outcomes.get(id) === "firewall_mismatch") partial++;
+    if (outcomes.get(id) === "firewall_denied") denied++;
     if (outcomes.get(id) !== "policy_corroborated") continue;
     corroborated++;
     if (label.mechanism === "autopilot_no_snat") correct++;
   }
   console.log(JSON.stringify({
     cases: inputs.size, corroborated, correct, falseCorroborations: corroborated - correct,
-    firewallMismatchOnly: partial, unverified: inputs.size - corroborated - partial,
+    firewallMismatchOnly: partial, firewallDenialOnly: denied, unverified: inputs.size - corroborated - partial - denied,
     precision: corroborated ? correct / corroborated : null,
     coverage: corroborated / inputs.size,
     sensitivity: trueMechanism ? correct / trueMechanism : null,

@@ -441,6 +441,8 @@ test("disposable browser completes a linked incident and retains its resolution 
         GCE_METADATA_HOST: new URL(metadata).host,
         GCE_METADATA_IP: new URL(metadata).host,
         NODE_OPTIONS: "--import=" + new URL("scripts/fixtures/cloud-run-alert-logging.mjs", root).href,
+        TEST_CLOUD_RUN_TRACE_ID: appTraceFixture.traceId,
+        TEST_CLOUD_RUN_SPAN_ID: appTraceFixture.body.resourceSpans[0].scopeSpans[0].spans[1].spanId,
         SIGNALDECK_WORKSPACE_ID: "spacical-production",
         SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_API_AUDIENCE: reader.origin,
         SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey, SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey,
@@ -593,7 +595,7 @@ test("disposable browser completes a linked incident and retains its resolution 
       await labSection.getByRole("heading", { name: "Lab trace outcomes" }).waitFor();
       await page.getByText("This connection supplies request logs.", { exact: false }).first().waitFor();
       const spacicalRequests = page.getByRole("region", { name: "Spacical Interiors", exact: true }).first();
-      await spacicalRequests.getByText("0123456789abcdef0123456789abcdef", { exact: true }).waitFor();
+      await spacicalRequests.locator("code").filter({ hasText: appTraceFixture.traceId }).waitFor();
       const nativeTrace = spacicalRequests.getByRole("link", { name: "Open Trace Explorer" });
       assert.match(await nativeTrace.getAttribute("href"), /console\.cloud\.google\.com.*project=fixture-project/);
       assert.equal(await labSection.getByText(/private fixture/).count(), 0);
@@ -624,6 +626,14 @@ test("disposable browser completes a linked incident and retains its resolution 
       await requestLogs.getByText("stderr", { exact: true }).waitFor();
       assert.equal(await requestLogs.getByText("stderr", { exact: true }).count(), 1);
       assert.equal(await requestLogs.getByText(/private fixture container body/).count(), 0);
+      await requestLogs.getByText(/Matched GET request.*HTTP 503/).waitFor();
+      await requestLogs.getByText(/Matched span/).waitFor();
+      await requestLogs.getByText("stderr-event", { exact: true }).waitFor();
+      await requestLogs.getByRole("link", { name: "Open matched trace" }).click();
+      await page.waitForURL(url => url.pathname === "/traces" && url.searchParams.get("trace") === appTraceFixture.traceId);
+      await appSpanView.locator(".waterfall-row").first().waitFor();
+      assert.equal(await appSpanView.locator(".trace-link").count(), 1);
+      assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
       assert.equal(await labSection.count(), 0);
 
       failProjectSpans = true;
@@ -993,6 +1003,19 @@ test("disposable browser completes a linked incident and retains its resolution 
       await db.query("DELETE FROM public.telemetry_events WHERE workspace_id='default'");
       const autopilot = rawGkeEgressFixture();
       await postTrace({ body: autopilot.traces, count: 4 });
+      const { control, ...passiveAttempts } = autopilot.attempts;
+      const denial = buildEgressEvidence(passiveAttempts, autopilot.entries, autopilot.snapshot);
+      assert.equal(denial.status, "firewall_denied");
+      const denialLogs = denial.payload.resourceLogs[0].scopeLogs[0].logRecords;
+      await sendObservations(denialLogs);
+      await page.reload();
+      await panel.getByText("Node-source connectivity and application recovery are unverified.").waitFor();
+      await panel.getByText("Open technical RCA", { exact: true }).click();
+      await panel.getByText("Firewall denial confirmed", { exact: true }).waitFor();
+      await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
+      assert.equal(await panel.getByRole("figure", { name: "Traffic diagram" }).count(), 0);
+      await db.query(`DELETE FROM public.telemetry_events WHERE workspace_id='default' AND signal_type='log'`);
+
       const unrelatedPolicy = structuredClone(autopilot.snapshot);
       unrelatedPolicy.policies[0].spec.destinations[0].cidr = "203.0.113.0/24";
       const partial = buildEgressEvidence(autopilot.attempts, autopilot.entries, unrelatedPolicy);

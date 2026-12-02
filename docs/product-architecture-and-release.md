@@ -90,7 +90,7 @@ The saved investigation page downloads a Markdown draft with the original eviden
 
 ## GKE egress correlation
 
-The Correlation page evaluates an application dependency span, paired destination-side firewall decisions, and an incident-time GKE policy observation. The application span must match the instrumented TCP attempt by trace ID, span ID, and destination. The failed attempt uses the Pod IP and the successful control uses the node IP. The dashboard cites stored IDs and original source references. This rule requires a matched successful comparison. Passive diagnosis from a failed path alone remains a separate enhancement.
+The Correlation page evaluates an application dependency span, paired destination-side firewall decisions, and an incident-time GKE policy observation. The application span must match the instrumented TCP attempt by trace ID, span ID, and destination. The failed attempt uses the Pod IP and the successful control uses the node IP. The dashboard cites stored IDs and original source references. The verified IP masquerading mechanism requires the successful comparison and the matching GKE policy. Without a node-source control, a matched dependency span, instrumented Pod flow and destination firewall denial can establish the observed block. The effective GKE policy and recovery remain unverified.
 
 - The firewall mismatch requires exact TCP tuples, the same Pod, node and destination, and a matched allow rule whose IPv4 source ranges exclude the failed Pod IP. The application control is shown separately and requires a matched HTTP 2xx for the same route and method.
 - Mechanism corroboration also requires a fresh pre-failure policy snapshot for the same cluster. Autopilot uses a matching `NoSNAT` destination. Standard uses the actual default SNAT setting and the presence of an IP masquerade agent. The initiating change remains unverified pending separate audit evidence. [GKE IP masquerading behavior](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/ip-masquerade-agent)
@@ -105,9 +105,13 @@ The Correlation page evaluates an application dependency span, paired destinatio
 | Field | Contents |
 |---|---|
 | `receiver` | Destination firewall VM's `project`, `instance` and `zone` |
-| `failed`, `control` | Instrumented observations with `traceId`, `spanId`, UTC `at`, `cluster`, `node`, `podUid`, `namespace`, `service`, `environment`, `podIp`, `nodeIp`, `sourcePort`, `destIp`, `destPort` and `result` (`timeout` or `connected`) |
+| `failed`, optional `control` | Instrumented observations with `traceId`, `spanId`, UTC `at`, `cluster`, `node`, `podUid`, `namespace`, `service`, `environment`, `podIp`, `nodeIp`, `sourcePort`, `destIp`, `destPort` and `result` (`timeout` or `connected`) |
 
-The collection command supports destination-side GCP VPC firewall connection logs for TCP/IPv4. It requires an instrumented tuple that can be matched exactly. If source ports changed in transit, the match is ambiguous, logging metadata is incomplete, or the two verdicts are unavailable, it emits no evidence. A policy observed after the failure cannot establish incident-time configuration. [VPC firewall record format](https://docs.cloud.google.com/vpc/docs/vpc-log-format)
+The collection command supports destination-side GCP VPC firewall connection logs for TCP/IPv4. It requires instrumented tuples that can be matched exactly. Without a control, a unique destination ingress deny for the failed tuple produces a firewall-only finding. If a control is supplied, both tuples and their complementary verdicts must match. If source ports are translated, the required provider records are missing, or their decisions are ambiguous, the collection cannot establish that match. A policy observed after the failure cannot establish incident-time configuration. [VPC firewall record format](https://docs.cloud.google.com/vpc/docs/vpc-log-format)
+
+### Live lab acceptance
+
+The read-only snapshot works against the configured Autopilot lab. Real acceptance requires an approved destination that is isolated from application workloads, an explicit logged ingress deny and an allow limited to the approved node source range. Confirm the dedicated evidence ingestion identity and workspace before the drill. Use only a dedicated test Pod and destination IP and port. Capture the effective GKE policy first, run one instrumented Pod request, and compare its exact TCP tuple with the destination firewall log. Verify that Correlation cites the failed span and the provider's original denial ID. A second, authorized control must use the same Pod and destination with the observed node source to establish the masquerading mechanism and validate recovery. If either comparison or the pre-failure policy is missing, record the limited finding. Any shared policy, firewall, role, endpoint, or deployment change requires explicit approval and a recorded rollback.
 
 ### Accuracy validation
 
@@ -184,6 +188,14 @@ Spacical registers OpenTelemetry in its Next.js Node runtime when `SIGNALDECK_TR
 After explicit release approval, take a Cloud SQL backup and apply migration 012 before granting receiver credentials. Stage the reader and dashboard behind the existing access boundary, then stage the instrumented Spacical revision at zero production traffic. Send a read-only request with a trace context to the preview, verify the normal response and matching parent-child spans in the signed-in Spacical waterfall, and deny the same trace from the Lab scope. Test an idle request in Cloud Run to verify the background batch is delivered. Preserve access settings and the prior Spacical revision as the rollback target. Pause promotion if delivery or application behavior changes.
 
 For a local test, build Spacical and the SignalDeck standalone dashboard. Run the existing MVP browser fixture against a disposable database with `TEST_SPACICAL_APP_DIR` set to that built Spacical checkout. The test correlates a real homepage request with the exact persisted trace and its rendered waterfall.
+
+## Cloud Run application log and trace correlation
+
+The Spacical application candidate can emit structured Cloud Logging errors from recorded failed server and dependency spans. Set `SIGNALDECK_STRUCTURED_TRACE_LOGS=true` and `SIGNALDECK_TRACE_LOG_PROJECT` on an approved preview revision with the existing trace exporter. The stdout or stderr log contains a fixed message, severity, optional HTTP 5xx, and the Google trace and span fields derived from OpenTelemetry. Its coverage follows the existing trace sampling and app instrumentation. The browser contact submission and unsampled spans remain outside this path.
+
+Configure a separate approved Cloud Logging container view on the existing dashboard target. The view must be scoped to the app's project, region, service and Cloud Run container log names. The Logs page matches the request by same project-scoped trace and revision and the application span by exact trace and span IDs in the registered workspace and service. An ambiguous request match or missing span stays unresolved in the displayed sample. The dashboard keeps only log metadata and source IDs. [Cloud Run trace context](https://docs.cloud.google.com/run/docs/trace) [Cloud Run log correlation](https://docs.cloud.google.com/run/docs/logging#correlate-logs)
+
+Before promotion, verify a normal response and a controlled failure on an isolated or zero-traffic revision. The same trace must appear in the Cloud Run request, application span, and structured log. Confirm that opening the matched link leads to the exact waterfall and that the same evidence stays outside the Lab and other services. Roll back by restoring earlier dashboard traffic and the prior Spacical revision or clearing the opt-in setting. This candidate reuses the existing span reader and requires no database migration.
 
 ## Release state
 

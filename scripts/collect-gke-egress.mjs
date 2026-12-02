@@ -81,18 +81,18 @@ async function snapshot(project, region, name) {
 async function readFirewall(input) {
   const { failed, control, receiver } = validateAttempts(input);
   const from = new Date(Date.parse(failed.at) - 10_000).toISOString();
-  const to = new Date(Date.parse(control.at) + 10_000).toISOString();
+  const to = new Date(Date.parse(control?.at ?? failed.at) + 10_000).toISOString();
   const tuple = (attempt, ip) => `(jsonPayload.connection.src_ip="${ip}" AND jsonPayload.connection.src_port=${attempt.sourcePort})`;
   const filter = [
     'log_id("compute.googleapis.com/firewall")',
     `jsonPayload.instance.project_id="${receiver.project}"`,
-    `jsonPayload.instance.instance_name="${receiver.instance}"`,
+    `(jsonPayload.instance.vm_name="${receiver.instance}" OR jsonPayload.instance.instance_name="${receiver.instance}")`,
     `jsonPayload.instance.zone="${receiver.zone}"`,
     'jsonPayload.connection.protocol=6',
     `jsonPayload.connection.dest_ip="${failed.destIp}"`,
     `jsonPayload.connection.dest_port=${failed.destPort}`,
     `timestamp >= "${from}" AND timestamp <= "${to}"`,
-    `(${tuple(failed, failed.podIp)} OR ${tuple(control, control.nodeIp)})`,
+    control ? `(${tuple(failed, failed.podIp)} OR ${tuple(control, control.nodeIp)})` : tuple(failed, failed.podIp),
   ].join(" AND ");
   const result = await gcloud(["logging", "read", filter, "--project=" + receiver.project, "--limit=201", "--format=json"],
     "Destination firewall log read");

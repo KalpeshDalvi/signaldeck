@@ -100,7 +100,7 @@ export function rawGkeEgressFixture() {
     jsonPayload: {
       connection: { src_ip: source, src_port: probe.sourcePort, dest_ip: probe.destIp, dest_port: probe.destPort, protocol: 6 },
       disposition: action === "DENY" ? "DENIED" : "ALLOWED",
-      instance: { project_id: receiver.project, instance_name: receiver.instance, zone: receiver.zone },
+      instance: { project_id: receiver.project, vm_name: receiver.instance, zone: receiver.zone },
       rule_details: {
         direction: "ingress", action, reference: "network:fixture/firewall:fixture-" + action.toLowerCase(),
         source_range: [action === "DENY" ? "0.0.0.0/0" : "10.10.0.0/24"],
