@@ -28,8 +28,8 @@ const navigation = [
 
 const projectPages = new Set(["/", "/alerts", "/incidents", "/incidents/history", "/investigations", "/correlation", "/traces", "/logs"]);
 
-function Navigation({ pathname, query = "", projectScope = false }: {
-  pathname: string; query?: string; projectScope?: boolean;
+function Navigation({ pathname, query = "", telemetry = "", projectScope = false }: {
+  pathname: string; query?: string; telemetry?: string; projectScope?: boolean;
 }) {
   return (
     <nav className="app-navigation" aria-label="Main navigation">
@@ -38,7 +38,8 @@ function Navigation({ pathname, query = "", projectScope = false }: {
           <p className="navigation-label">{group.label}</p>
           {group.links.map(({ label, href, mark }) => {
             const active = pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
-            const target = query && projectPages.has(href) ? `${href}?${query}` : href;
+            const scope = (href === "/logs" || href === "/traces") && telemetry ? telemetry : query;
+            const target = scope && projectPages.has(href) ? `${href}?${scope}` : href;
             return (
               <Link className={active ? "active" : undefined} aria-current={active ? "page" : undefined}
                 href={target} key={href} prefetch={projectScope && projectPages.has(href) ? false : undefined}>
@@ -59,7 +60,14 @@ function ProjectNavigation({ pathname }: { pathname: string }) {
   if (projectPages.has(pathname)) {
     for (const id of params.getAll("project")) project.append("project", id);
   }
-  return <Navigation pathname={pathname} query={project.toString()} projectScope />;
+  const telemetry = new URLSearchParams(project);
+  if (pathname === "/traces" || pathname === "/logs") {
+    for (const key of ["at", "service", "minutes"]) {
+      const value = params.get(key);
+      if (value) telemetry.set(key, value);
+    }
+  }
+  return <Navigation pathname={pathname} query={project.toString()} telemetry={telemetry.toString()} projectScope />;
 }
 
 export function AppShell({ children, workspace, projectScope = false }: {

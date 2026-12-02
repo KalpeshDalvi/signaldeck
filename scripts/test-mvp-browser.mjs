@@ -400,6 +400,8 @@ test("disposable browser completes a linked incident and retains its resolution 
     assert.equal((await requestFeed("/v1/project-spans", appSpansKey)).status, 401);
     assert.equal((await requestFeed("/v1/app-project-spans?workspace=default", appSpansKey)).status, 404);
     assert.equal((await requestFeed(appSpansPath + "&workspace=default", appSpansKey)).status, 404);
+    assert.equal((await requestFeed(appSpansPath + "&trace=invalid", appSpansKey)).status, 400);
+    assert.equal((await requestFeed(appSpansPath + "&from=2026-01-01T00:00:00Z", appSpansKey)).status, 400);
     const appTraceFeed = await (await requestFeed(appSpansPath, appSpansKey)).json();
     assert.equal(appTraceFeed.workspace_id, "spacical-production");
     assert.ok(appTraceFeed.spans.some(span => span.trace_id === appTraceId));
@@ -556,6 +558,10 @@ test("disposable browser completes a linked incident and retains its resolution 
       await page.goto(production.origin + "/?project=gcp-fixture-project");
       await page.getByRole("heading", { name: "Cloud Run request activity" }).first().waitFor();
       assert.equal(await labSection.count(), 0);
+      const fixtureCoverage = page.locator("#coverage-cloud-run-spacical-interiors").locator("..");
+      await fixtureCoverage.getByText("Sampled traces").waitFor();
+      await fixtureCoverage.getByText("Latest sample").waitFor();
+      assert.ok(await fixtureCoverage.locator("time").count() >= 2);
       const requestCharts = page.getByRole("article", { name: "Cloud Run request activity" });
       const sampleChart = requestCharts.filter({ hasText: "Earlier requests may exist" });
       await sampleChart.waitFor();
@@ -599,6 +605,16 @@ test("disposable browser completes a linked incident and retains its resolution 
       await appSpanView.locator(".waterfall-row").first().waitFor();
       assert.ok(await appSpanView.locator(".waterfall-row").count() >= 2);
       assert.equal(await labSection.count(), 0);
+      const exactTraceQuery = new URLSearchParams({ project: "gcp-fixture-project", service: "spacical-interiors",
+        at: new Date().toISOString(), trace: appTraceId });
+      await page.goto(production.origin + "/traces?" + exactTraceQuery);
+      await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
+      await appSpanView.locator(".waterfall-row").first().waitFor();
+      assert.equal(await appSpanView.locator(".trace-link").count(), 1);
+      assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
+      const logPivot = new URL(await mainNav.getByRole("link", { name: "Logs", exact: true }).getAttribute("href"), production.origin);
+      assert.equal(logPivot.searchParams.get("at"), exactTraceQuery.get("at"));
+      assert.equal(logPivot.searchParams.get("service"), "spacical-interiors");
 
       await page.goto(production.origin + "/logs?project=gcp-fixture-project");
       const requestLogs = page.locator("#project-source-cloud-run-spacical-interiors").locator("xpath=ancestor::section");
@@ -625,8 +641,10 @@ test("disposable browser completes a linked incident and retains its resolution 
       await rca.click();
       await page.getByText(/Cloud Run attributed an affected request to an instance that failed to start/).waitFor();
       await page.getByRole("heading", { name: "Preserved evidence timeline" }).waitFor();
+      await page.locator(".evidence-record summary").filter({ hasText: "HTTP 500" }).click();
       await page.getByText(/provider-startup/).waitFor();
-      await page.getByText(/Initiating change: Not yet identified/).waitFor();
+      await page.getByText("Technical findings", { exact: true }).click();
+      await page.locator(".investigation-technical").getByText("Unverified", { exact: true }).waitFor();
       const file = await page.getByRole("link", { name: "Download draft postmortem" }).getAttribute("href");
       const download = await page.request.get(production.origin + file);
       assert.equal(download.status(), 200);
@@ -730,15 +748,33 @@ test("disposable browser completes a linked incident and retains its resolution 
       const incidentRca = detectedRow.getByRole("link", { name: "Review saved RCA" });
       assert.equal(await incidentRca.getAttribute("href"), detectedRca);
       await incidentRca.click();
-      await page.getByText(/Public endpoint checks · Public endpoint check failed/).waitFor();
+      const failureStep = page.getByRole("button", { name: /Failure Mechanism identified/ });
+      await failureStep.click();
+      const drawer = page.getByRole("dialog", { name: "Mechanism identified" });
+      await drawer.getByText(/OAuth client credentials were unavailable/).waitFor();
+      await page.keyboard.press("Escape");
+      await drawer.waitFor({ state: "hidden" });
+      assert.ok(await failureStep.evaluate(element => element === document.activeElement));
+      await failureStep.click();
+      await drawer.getByRole("button", { name: /Public endpoint check failed/ }).click();
+      await drawer.waitFor({ state: "hidden" });
       await page.getByText(/iap_oauth_credentials_missing/).waitFor();
+      assert.ok(await page.locator(".evidence-record[open] summary").evaluate(element => element === document.activeElement));
       assert.equal(await page.getByText(/private fixture body/).count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.getByRole("link", { name: "Request logs around failure" }).click();
+      await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
+      await page.getByRole("heading", { name: "Request logs" }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("at"), failureSample.observedAt);
+      assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
+      await page.goto(restartedProduction.origin + detectedRca);
 
       failureMode = "healthy";
       assert.equal(await persistEndpointObservation(probeClient, probeTarget, await sample(1)), "recorded");
       assert.equal(await persistEndpointObservation(probeClient, probeTarget, await sample(2)), "resolved");
       await page.reload();
-      await page.getByText(/Public endpoint checks · Public endpoint recovered/).waitFor();
+      await page.getByRole("button", { name: /Recovery Recovery confirmed/ }).click();
+      await page.getByRole("dialog", { name: "Recovery confirmed" }).getByRole("button", { name: /Public endpoint recovered/ }).waitFor();
       await page.goto(restartedProduction.origin + "/incidents/history?project=gcp-fixture-project");
       await page.getByText(/Observed availability.*66.67%.*SLA target.*99.9%/).waitFor();
       const recoveredStats = (await (await requestFeed(availabilityPath, projectArchiveKey)).json()).endpoints[0];

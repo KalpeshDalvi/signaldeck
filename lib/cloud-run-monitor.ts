@@ -184,9 +184,13 @@ async function readLogPage(view: string, filter: string[], fields: string): Prom
   }
 }
 
-export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly = false, minutes = 1440 } = {}) {
-  const now = new Date();
-  const windowMs = logWindow(minutes);
+type LogRange = { from: string; to: string };
+
+export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly = false, minutes = 1440, range }: {
+  errorsOnly?: boolean; minutes?: number; range?: LogRange;
+} = {}) {
+  const now = range ? new Date(range.to) : new Date();
+  const windowMs = range ? now.getTime() - Date.parse(range.from) : logWindow(minutes);
   const filter = [...logScope(target, now, windowMs), `logName="${logName(target)}"`,
     ...(errorsOnly ? ["httpRequest.status >= 500", "httpRequest.status <= 599"] : [])];
   const result = await readLogPage(target.logView ?? `projects/${target.project}`, filter, fieldMask);
@@ -196,6 +200,7 @@ export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly 
     status: "available" as const,
     requests: errorsOnly ? requests.filter(request => request.status >= 500) : requests,
     window: { start: now.getTime() - windowMs, end: now.getTime() },
+    historical: Boolean(range),
     more: Boolean(result.page.nextPageToken),
   };
 }
@@ -207,10 +212,10 @@ export type CloudRunContainerLog = {
 const containerStreams = ["stdout", "stderr", "varlog/system"] as const;
 const severities = new Set(["DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY"]);
 
-export async function readCloudRunContainerLogs(target: CloudRunTarget, minutes: number) {
+export async function readCloudRunContainerLogs(target: CloudRunTarget, minutes: number, range?: LogRange) {
   if (!target.containerLogView) return { status: "not_configured" as const };
-  const now = new Date();
-  const windowMs = logWindow(minutes);
+  const now = range ? new Date(range.to) : new Date();
+  const windowMs = range ? now.getTime() - Date.parse(range.from) : logWindow(minutes);
   const names = new Map(containerStreams.map(stream => [
     `projects/${target.project}/logs/${encodeURIComponent(`run.googleapis.com/${stream}`)}`, stream,
   ]));

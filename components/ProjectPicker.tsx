@@ -6,8 +6,8 @@ import "./project-picker.css";
 
 type ProjectOption = Pick<AlertProject, "id" | "label" | "description" | "searchText">;
 
-export function ProjectPicker({ options, selectedIds, action = "/alerts", minutes }: {
-  options: ProjectOption[]; selectedIds: string[]; action?: string; minutes?: number;
+export function ProjectPicker({ options, selectedIds, action = "/alerts", minutes, at }: {
+  options: ProjectOption[]; selectedIds: string[]; action?: string; minutes?: number; at?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -72,7 +72,7 @@ export function ProjectPicker({ options, selectedIds, action = "/alerts", minute
         </label>)}
         {matching.length === 0 && <p className="muted" role="status">No matching projects.</p>}
       </div>
-      {minutes !== undefined && <input type="hidden" name="minutes" value={minutes} />}
+      {at ? <input type="hidden" name="at" value={at} /> : minutes !== undefined && <input type="hidden" name="minutes" value={minutes} />}
       {options.filter(option => draft.includes(option.id)).map(option => (
         <input type="hidden" key={option.id} name="project" value={option.id} />
       ))}

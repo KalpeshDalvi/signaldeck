@@ -2,6 +2,7 @@ import { readCloudRunContainerLogs, readCloudRunRequests } from "./cloud-run-mon
 import { alertSources, readProjectArchive, type AlertSource } from "./project-alerts";
 import { getReadApiIdentityToken } from "./read-api-auth";
 import type { TelemetryRecord } from "./telemetry";
+import { listProjectAvailability } from "./project-history";
 
 export type ProjectView = "overview" | "incidents" | "correlation" | "traces" | "logs";
 type Lab = Extract<AlertSource, { kind: "archive" }>;
@@ -23,6 +24,7 @@ export type ProjectObservation =
       requests: Awaited<ReturnType<typeof readCloudRunRequests>>;
       containerLogs: Awaited<ReturnType<typeof readCloudRunContainerLogs>> | null;
       appSpans: Spans | null;
+      endpointChecks: Awaited<ReturnType<typeof listProjectAvailability>> | null;
     };
 
 export const projectTraceRanges = [
@@ -63,7 +65,9 @@ function decodeSpan(input: unknown, workspace: string): TelemetryRecord | null {
   };
 }
 
-async function readProjectSpans(source: Lab, minutes: number, appWorkspace?: string): Promise<Spans> {
+type ObservationRange = { from: string; to: string };
+
+async function readProjectSpans(source: Lab, minutes: number, appWorkspace?: string, range?: ObservationRange, trace?: string): Promise<Spans> {
   const key = appWorkspace ? process.env.SIGNALDECK_APP_SPANS_KEY : process.env.SIGNALDECK_PROJECT_SPANS_KEY;
   const workspace = appWorkspace ?? source.workspace;
   if (!key) return { status: "not_configured" };
@@ -73,6 +77,11 @@ async function readProjectSpans(source: Lab, minutes: number, appWorkspace?: str
     const url = new URL(appWorkspace ? "/v1/app-project-spans" : "/v1/project-spans", source.api);
     url.searchParams.set("minutes", String(minutes));
     if (appWorkspace) url.searchParams.set("workspace", appWorkspace);
+    if (range) {
+      url.searchParams.set("from", range.from);
+      url.searchParams.set("to", range.to);
+    }
+    if (trace) url.searchParams.set("trace", trace);
     const response = await fetch(url, {
       headers: { Authorization: `Bearer ${key}`, "X-Serverless-Authorization": idToken },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
@@ -94,24 +103,36 @@ async function readProjectSpans(source: Lab, minutes: number, appWorkspace?: str
   }
 }
 
-export async function readProjectObservations(sources: AlertSource[], view: ProjectView, minutes: number) {
+export async function readProjectObservations(sources: AlertSource[], view: ProjectView, minutes: number, range?: ObservationRange, trace?: string) {
   const observations: ProjectObservation[] = [];
-  const reader = view === "traces" ? alertSources().find((source): source is Lab => source.kind === "archive") : undefined;
+  const reader = view === "traces" || view === "overview"
+    ? alertSources().find((source): source is Lab => source.kind === "archive") : undefined;
   const appWorkspace = process.env.SIGNALDECK_APP_SPANS_WORKSPACE;
+  const overviewWorkspaces = new Map<string, ReturnType<typeof listProjectAvailability>>();
+  function endpointChecks(workspace: string | undefined) {
+    if (view !== "overview" || !workspace || process.env.SIGNALDECK_PROJECT_ENDPOINTS_ENABLED !== "true") return null;
+    let lookup = overviewWorkspaces.get(workspace);
+    if (!lookup) {
+      lookup = listProjectAvailability(workspace);
+      overviewWorkspaces.set(workspace, lookup);
+    }
+    return lookup;
+  }
   for (let offset = 0; offset < sources.length; offset += 5) {
     const batch = sources.slice(offset, offset + 5).map(async (source): Promise<ProjectObservation> => {
       if (source.kind === "cloud-run") {
-        const [requests, containerLogs, appSpans] = await Promise.all([
+        const [requests, containerLogs, appSpans, checks] = await Promise.all([
           readCloudRunRequests(source.target, { errorsOnly: view === "incidents" || view === "correlation",
-            minutes: view === "logs" || view === "traces" ? minutes : 1440 }),
-          view === "logs" ? readCloudRunContainerLogs(source.target, minutes) : null,
+            minutes: view === "logs" || view === "traces" ? minutes : 1440, range }),
+          view === "logs" ? readCloudRunContainerLogs(source.target, minutes, range) : null,
           reader && appWorkspace && source.target.archiveWorkspace === appWorkspace
-            ? readProjectSpans(reader, minutes, appWorkspace) : null,
+            ? readProjectSpans(reader, minutes, appWorkspace, range, trace) : null,
+          endpointChecks(source.target.archiveWorkspace),
         ]);
-        return { kind: source.kind, source, requests, containerLogs, appSpans };
+        return { kind: source.kind, source, requests, containerLogs, appSpans, endpointChecks: checks };
       }
       const [spans, archive] = await Promise.all([
-        view === "incidents" || view === "logs" ? null : readProjectSpans(source, minutes),
+        view === "incidents" || view === "logs" ? null : readProjectSpans(source, minutes, undefined, range, trace),
         view === "traces" || view === "correlation" || view === "logs" ? null : readProjectArchive(source),
       ]);
       return { kind: source.kind, source, spans, archive };

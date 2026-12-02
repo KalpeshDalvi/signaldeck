@@ -8,7 +8,11 @@ export type ProjectArchiveScope = {
   label: string;
   labDashboard?: URL;
 };
-export type ProjectIncident = IncidentHistoryEntry & { investigation_id: string | null };
+export type ProjectIncident = IncidentHistoryEntry & {
+  investigation_id: string | null;
+  service_name?: string;
+  started_at?: string;
+};
 export type ProjectInvestigation = Pick<ArchivedInvestigation, "id" | "incident_at" | "impacted_service" | "environment" | "status"> & {
   has_verified_mechanism: boolean;
   finding: string | null;
@@ -58,8 +62,8 @@ async function read<T>(path: string, scope: string): Promise<ArchiveRead<T>> {
   }
 }
 
-export function listProjectIncidents(scope: string) {
-  return read<{ incidents: ProjectIncident[] }>("/v1/project-incidents", scope);
+export function listProjectIncidents(scope: string, prioritize = false) {
+  return read<{ incidents: ProjectIncident[] }>(prioritize ? "/v1/project-incidents?prioritize=1" : "/v1/project-incidents", scope);
 }
 
 export function listProjectInvestigations(scope: string) {
