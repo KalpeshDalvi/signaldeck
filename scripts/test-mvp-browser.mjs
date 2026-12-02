@@ -13,6 +13,7 @@ import { gkeEgressFixture, rawGkeEgressFixture } from "./fixtures/gke-egress.mjs
 import { buildEgressEvidence } from "./gke-egress-evidence.mjs";
 import { normalizeCloudRunFailure, persistCloudRunFailures } from "../cloud-run-investigator/cloud-run-capture.js";
 import { endpointTarget, observeEndpoint, persistEndpointObservation } from "../cloud-run-investigator/endpoint-probe.js";
+import { captureEndpointAudit, endpointAuditTarget } from "../cloud-run-investigator/endpoint-audit.js";
 
 const root = new URL("../", import.meta.url);
 const standalone = new URL(".next/standalone/", root);
@@ -154,6 +155,11 @@ test("disposable browser completes a linked incident and retains its resolution 
       VALUES ('spacical-production','https://fixture.example/','spacical-interiors','signaldeck_endpoint_probe',99.90);
     `);
     await db.query(await readFile(new URL("cloud-sql/migrations/012_project_trace_ingest.sql", root), "utf8"));
+    await db.query(await readFile(new URL("cloud-sql/migrations/013_endpoint_iap_audit_evidence.sql", root), "utf8"));
+    await db.query(`
+      INSERT INTO public.endpoint_audit_targets (workspace_id, endpoint_url, project_id, region)
+      VALUES ('spacical-production', 'https://fixture.example/', 'fixture-project', 'us-central1');
+    `);
     await db.query(`
       ALTER ROLE signaldeck_project_trace_writer PASSWORD '${appTracePassword}';
       INSERT INTO public.project_trace_sources (workspace_id, service_name, environment, ingest_role)
@@ -720,6 +726,60 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.equal(await persistEndpointObservation(probeClient, probeTarget, failureSample), "opened");
       assert.equal(await persistEndpointObservation(probeClient, probeTarget, failureSample), "duplicate");
 
+      const auditTarget = endpointAuditTarget(probeTarget, {
+        SIGNALDECK_GCP_PROJECT_ID: "fixture-project",
+        SIGNALDECK_CLOUD_RUN_REGION: "us-central1",
+        SIGNALDECK_ENDPOINT_AUDIT_LOG_VIEW: "projects/fixture-project/locations/global/buckets/fixture/views/endpoint-audit",
+      });
+      const auditTimestamp = new Date(probeStart - 86_000).toISOString();
+      const auditOptions = {
+        token: "fixture",
+        fetcher: async () => Response.json({ entries: [{
+          insertId: "fixture-iap-update",
+          timestamp: auditTimestamp,
+          logName: "projects/fixture-project/logs/cloudaudit.googleapis.com%2Factivity",
+          resource: { type: "cloud_run_revision", labels: {
+            project_id: "fixture-project", location: "us-central1", service_name: "spacical-interiors",
+          } },
+          protoPayload: { private: "private fixture audit field" },
+        }] }),
+      };
+      await assert.rejects(probeClient.query("SELECT * FROM public.endpoint_audit_targets"), error => error.code === "42501");
+      for (const mismatch of [
+        { workspace: "other" }, { region: "us-west1" }, { service: "unrelated-service" }, { project: "other-project" },
+      ]) {
+        await assert.rejects(captureEndpointAudit(probeClient, { ...auditTarget, ...mismatch }, auditOptions),
+          error => error.code === "42501");
+      }
+      assert.equal(await captureEndpointAudit(probeClient, auditTarget, {
+        token: "fixture", fetcher: async () => Response.json({}),
+      }), false);
+
+      const concurrentProbeClient = new pg.Client({ connectionString: probeUrl.href });
+      await concurrentProbeClient.connect();
+      try {
+        const results = await Promise.all([
+          captureEndpointAudit(probeClient, auditTarget, auditOptions),
+          captureEndpointAudit(concurrentProbeClient, auditTarget, auditOptions),
+        ]);
+        assert.deepEqual(results.sort(), [false, true]);
+      } finally {
+        await concurrentProbeClient.end();
+      }
+      const { rows: [auditFinding] } = await db.query(`
+        SELECT i.initiating_change, i.initiating_actor, e.payload
+        FROM public.investigations i
+        JOIN public.investigation_evidence e ON i.id = e.investigation_id AND i.workspace_id = e.workspace_id
+        WHERE e.source_event_id = 'cloud-run-audit:fixture-iap-update'
+      `);
+      assert.equal(auditFinding.initiating_change, null);
+      assert.equal(auditFinding.initiating_actor, null);
+      assert.deepEqual(auditFinding.payload, {
+        provider: "cloud_run_audit", project: "fixture-project", region: "us-central1",
+        service: "spacical-interiors", provider_insert_id: "fixture-iap-update",
+        method: "google.cloud.run.v1.Services.ReplaceService", iap_enabled: true,
+      });
+
       const availabilityPath = "/v1/project-availability?workspace=spacical-production";
       assert.equal((await requestFeed(availabilityPath, alertFeedKey)).status, 401);
       assert.equal((await requestFeed("/v1/project-availability?workspace=other", projectArchiveKey)).status, 404);
@@ -748,6 +808,15 @@ test("disposable browser completes a linked incident and retains its resolution 
       const incidentRca = detectedRow.getByRole("link", { name: "Review saved RCA" });
       assert.equal(await incidentRca.getAttribute("href"), detectedRca);
       await incidentRca.click();
+      const changeStep = page.getByRole("button", { name: /Change Change records available/ });
+      await changeStep.click();
+      const changeDrawer = page.getByRole("dialog", { name: "Change records available" });
+      await changeDrawer.getByText("Causal link unverified", { exact: true }).waitFor();
+      await changeDrawer.getByRole("button", { name: /Cloud Run audit recorded a service update enabling IAP/ }).click();
+      await changeDrawer.waitFor({ state: "hidden" });
+      const openRecord = page.locator("#preserved-evidence .evidence-record[open]");
+      await openRecord.getByText("cloud-run-audit:fixture-iap-update", { exact: true }).waitFor();
+      assert.equal(await page.getByText(/private fixture audit field/).count(), 0);
       const failureStep = page.getByRole("button", { name: /Failure Mechanism identified/ });
       await failureStep.click();
       const drawer = page.getByRole("dialog", { name: "Mechanism identified" });
@@ -759,7 +828,8 @@ test("disposable browser completes a linked incident and retains its resolution 
       await drawer.getByRole("button", { name: /Public endpoint check failed/ }).click();
       await drawer.waitFor({ state: "hidden" });
       await page.getByText(/iap_oauth_credentials_missing/).waitFor();
-      assert.ok(await page.locator(".evidence-record[open] summary").evaluate(element => element === document.activeElement));
+      const failureRecord = page.locator(".evidence-record[open] summary").filter({ hasText: "Public endpoint check failed" });
+      assert.ok(await failureRecord.evaluate(element => element === document.activeElement));
       assert.equal(await page.getByText(/private fixture body/).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
       await page.getByRole("link", { name: "Request logs around failure" }).click();
