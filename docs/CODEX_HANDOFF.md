@@ -316,6 +316,11 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - The corrected request-billed v4 served HTTP 200 but logged an export failure for a smoke request selected by the 10% sampler. The same image with instance-based CPU on zero-traffic v5 exported both selected requests, including one 26 seconds after the first on the same instance. Both receiver POSTs returned 200. The signed-in production dashboard showed a two-span waterfall for each trace (`2e7cbc78e98690be775a8d1ea993fdd8` and `98522e57f5b94efb39afaa8e41779a7c`). These tests used homepage GETs. [Cloud Run CPU allocation](https://docs.cloud.google.com/run/docs/configuring/billing-settings#cpu-allocation-impact)
 - After approval, PR #5 merged as `cec4aad0ff1ddc7a24b6a4d987fab4e86b066f22`. Its source tree matches the tested image. The service moved through 10% to 100% on `spacical-interiors-project-otel-v5`, with the 10% sampler and instance-based billing. A public homepage GET returned HTTP 200 and the signed-in dashboard showed both spans from trace `ade2389c0f79f8bcbdcbee690bfcea8e`. The app rollback target is `spacical-interiors-00002-cs5`. The project Logs page uses Cloud Run request logs. A separate scoped log view and approval are required for container log metadata.
 
+### Cloud Run request chart live · December 1, 2026 Central
+
+- PR #31 merged as `38cc90d` and all four product-validation jobs passed on main. `signaldeck-production-request-chart-v1` serves 100% of dashboard traffic. The rollback target is `signaldeck-production-project-otel-v2`.
+- Signed-in Overview and Request Details showed 100 native Spacical request logs across 12 populated buckets from about 9:55 to 10:46 PM CST. Both showed that earlier requests may exist. The latest-page query remains bounded. Signed-in Logs and the saved public endpoint RCA still rendered, and an unauthenticated request redirected to IAP. [Runtime verification and rollback](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7335268676)
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**
