@@ -17,7 +17,7 @@ export function CloudRunRequestActivity({ id, title, sample, failedLabel, link }
     minutes > 60 ? `${minutes / 60} hours` : minutes === 60 ? "hour" : `${minutes} minutes`;
   const description = more
     ? "Latest request logs only · Earlier requests may exist · Central time"
-    : `Past ${horizon} · Cloud Run request logs · Central time`;
+    : `${sample.historical ? "Incident window" : `Past ${horizon}`} · Cloud Run request logs · Central time`;
 
   return <TimeVolume id={id} title={title} unit="requests" failedLabel={failedLabel} neutralLabel="Other responses" link={link}
     points={requests.map(request => ({ at: request.timestamp, failed: request.status >= 500 }))}
@@ -26,6 +26,6 @@ export function CloudRunRequestActivity({ id, title, sample, failedLabel, link }
       end: window.end,
       description,
       emptyMessage: more ? "Cloud Logging returned an incomplete page with no displayable requests."
-        : `No matching request logs were returned for the past ${horizon}.`,
+        : `No matching request logs were returned for ${sample.historical ? "this incident window" : `the past ${horizon}`}.`,
     }} />;
 }

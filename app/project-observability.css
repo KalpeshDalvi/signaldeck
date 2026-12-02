@@ -105,3 +105,52 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+
+.project-overview-queue { gap: 11px; }
+.project-overview-queue .project-observation { border-top: 2px solid color-mix(in srgb, var(--accent) 44%, var(--line)); }
+.project-overview-queue .panel-title { gap: 8px; margin-bottom: 12px; }
+.incident-queue-indicator { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .82rem; }
+.incident-queue-indicator > span { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.incident-queue-indicator > span[data-active="true"] { background: var(--bad); }
+.incident-queue-rows { margin-top: 9px; }
+.incident-queue-rows > .alert-card {
+  --severity: var(--muted);
+  display: grid;
+  grid-template-columns: 55px minmax(0, 1fr) minmax(135px, auto) minmax(100px, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+}
+.incident-queue-rows > .alert-card[data-severity="SEV-1"] { --severity: var(--bad); }
+.incident-queue-rows > .alert-card[data-severity="SEV-2"] { --severity: var(--warn); }
+.incident-queue-severity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .75rem;
+  font-weight: 750;
+  color: var(--severity);
+}
+.incident-queue-severity::before { content: ""; width: 3px; height: 19px; border-radius: 2px; background: currentColor; }
+.incident-queue-description p { margin-top: 4px; }
+.incident-queue-state { display: grid; gap: 4px; }
+.incident-queue-state > small { color: var(--muted); font-size: .72rem; }
+.incident-queue-resolved { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.incident-queue-resolved h3, .project-coverage h3 { font-size: .84rem; margin: 0; }
+.incident-queue-resolved .incident-queue-rows { margin-top: 0; }
+.project-coverage { margin-bottom: 14px; }
+.project-coverage ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); gap: 8px; list-style: none; margin: 8px 0 0; padding: 0; }
+.project-coverage li { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: .8rem; background: var(--panel2); }
+.project-coverage li span, .project-coverage li time { color: var(--muted); }
+.project-coverage li time { font-size: .72rem; }
+.project-coverage-state { display: inline-flex; align-items: center; gap: 6px; }
+.project-coverage-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.project-coverage-state[data-state="Receiving"], .project-coverage-state[data-state="Records available"] { color: var(--accent); }
+.project-coverage-state[data-state="Sampled traces"], .project-coverage-state[data-state="Latest sample"] { color: #98b4ff; }
+.project-coverage-state[data-state="Delayed"], .project-coverage-state[data-state="Unavailable"],
+.project-coverage-state[data-state="Incomplete response"] { color: var(--warn); }
+
+@media (max-width: 700px) {
+  .incident-queue-rows > .alert-card { grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
+  .incident-queue-state, .incident-queue-rows .project-history-actions { grid-column: 2; }
+}

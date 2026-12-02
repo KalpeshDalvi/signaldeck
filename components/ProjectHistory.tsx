@@ -44,7 +44,7 @@ export function ProjectHistory({ sources, project, page }: {
 }
 
 export async function IncidentRows({ scope, live = false, compact = false }: { scope: ProjectArchiveScope; live?: boolean; compact?: boolean }) {
-  const result = await listProjectIncidents(scope.workspace);
+  const result = await listProjectIncidents(scope.workspace, compact);
   const initial = result.status === "ok" && Array.isArray(result.data.incidents) ? result.data.incidents : null;
   return <ProjectIncidentRows workspace={scope.workspace} labDashboard={scope.labDashboard?.href}
     initial={initial} live={live} compact={compact} />;

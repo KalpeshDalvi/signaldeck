@@ -78,13 +78,17 @@ async function readProjectArchive(url, req, res) {
   const scope = selected[0];
   if (url.pathname === projectIncidentPath) {
     const results = await pool.query(
-      `SELECT i.id, i.title, i.environment, i.severity, i.status, i.owner, i.updated_at,
+      `SELECT i.id, i.title, i.environment, i.severity, i.status, i.owner, i.updated_at, i.service_name, i.started_at,
               (SELECT l.investigation_id FROM public.incident_investigation_links l
                WHERE l.workspace_id = i.workspace_id AND l.incident_id = i.id
                ORDER BY l.investigation_id LIMIT 1) AS investigation_id
        FROM public.incidents i
        WHERE i.workspace_id = $1
-       ORDER BY i.updated_at DESC, i.id DESC LIMIT 30`, [scope]
+       ORDER BY CASE WHEN $2 THEN i.status = 'resolved' ELSE false END,
+                CASE WHEN $2 AND i.status <> 'resolved' THEN
+                  CASE i.severity WHEN 'SEV-1' THEN 1 WHEN 'SEV-2' THEN 2 ELSE 3 END
+                ELSE 0 END,
+                i.updated_at DESC, i.id DESC LIMIT 30`, [scope, url.searchParams.get("prioritize") === "1"]
     );
     return send(res, 200, { workspace_id: scope, incidents: results.rows });
   }
@@ -201,7 +205,12 @@ const server = http.createServer(async (req, res) => {
       }
       const minutes = Number(url.searchParams.get("minutes") ?? "1440");
       if (![15, 60, 360, 1440, 10080].includes(minutes)) return send(res, 400, { error: "invalid_time_range" });
-      const now = Date.now();
+      const spanWindow = queryWindow(url, minutes);
+      if (!spanWindow) return send(res, 400, { error: "invalid_time_range" });
+      const trace = url.searchParams.get("trace");
+      if (trace !== null && (!/^[0-9a-f]{32}$/i.test(trace) || /^0+$/.test(trace))) {
+        return send(res, 400, { error: "invalid_trace" });
+      }
       // Projected span metadata preserves lineage without exposing logs, paths, arbitrary attributes or payloads.
       const result = await pool.query(
         `WITH recent AS MATERIALIZED (
@@ -209,6 +218,7 @@ const server = http.createServer(async (req, res) => {
            FROM public.telemetry_events
            WHERE workspace_id = $1 AND signal_type = 'trace'
              AND observed_at BETWEEN $2::timestamptz AND $3::timestamptz
+             AND ($4::text IS NULL OR trace_id = $4)
              AND trace_id ~ '^[0-9a-fA-F]{32}$' AND span_id ~ '^[0-9a-fA-F]{16}$'
              AND message !~* '(healthz|readyz|livez|/health)([/?[:space:]]|$)'
            ORDER BY observed_at DESC, id DESC LIMIT 750
@@ -232,7 +242,7 @@ const server = http.createServer(async (req, res) => {
            AND t.observed_at BETWEEN $2::timestamptz AND $3::timestamptz
            AND t.span_id ~ '^[0-9a-fA-F]{16}$'
          ORDER BY selected.latest DESC, t.observed_at ASC, t.id ASC LIMIT 500`,
-        [spanWorkspace, new Date(now - minutes * 60_000).toISOString(), new Date(now).toISOString()]
+        [spanWorkspace, spanWindow.from, spanWindow.to, trace?.toLowerCase() ?? null]
       );
       return send(res, 200, { workspace_id: spanWorkspace, spans: result.rows });
     }

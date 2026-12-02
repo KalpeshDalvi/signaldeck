@@ -1,12 +1,16 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/AppShell";
-import { CountMix, type VisualTone } from "@/components/TelemetryVisuals";
+import { InvestigationEvidencePath } from "@/components/InvestigationEvidencePath";
 import { getProjectInvestigation, projectInvestigationHref } from "@/lib/project-history";
 import { getArchivedInvestigation } from "@/lib/investigation-archive";
 import { formatCentralDateTime } from "@/lib/time";
 import { Suspense } from "react";
 import { suggestIncidentRecovery } from "@/lib/incident-recovery";
 import { getInvestigationIncidentId } from "@/lib/incident-investigation-links";
+import { investigationSteps } from "@/lib/incident-workspace";
+import { alertSources, groupAlertProjects } from "@/lib/project-alerts";
+import { historicalInvestigationWindow } from "@/lib/investigation-evidence";
+import "./workspace.css";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +20,11 @@ async function IncidentResponseLink({ id }: { id: string }) {
     return null;
   });
   return incidentId ? <Link href={`/incidents/${incidentId}`}>Open incident response</Link> : null;
+}
+
+function elapsedFrom(start: string, end: string) {
+  const seconds = Math.round((Date.parse(end) - Date.parse(start)) / 1000);
+  return seconds >= 0 && Number.isFinite(seconds) ? `${seconds} sec from first failed check` : undefined;
 }
 
 export default async function SavedInvestigationPage({ params, searchParams }: {
@@ -39,70 +48,75 @@ export default async function SavedInvestigationPage({ params, searchParams }: {
   }
   const { investigation: record, evidence } = result.data;
   const guidance = suggestIncidentRecovery(evidence, record.impacted_service);
-  const counts = new Map<string, number>();
-  for (const item of evidence) counts.set(item.source_type, (counts.get(item.source_type) ?? 0) + 1);
-  const types: Record<string, { label: string; tone: VisualTone }> = {
-    trace: { label: "Traces", tone: "healthy" },
-    log: { label: "Logs", tone: "info" },
-    k8s_event: { label: "Kubernetes events", tone: "warning" },
-    deployment: { label: "Deployments", tone: "violet" },
-    cloud_run_request: { label: "Cloud Run requests", tone: "violet" },
-    endpoint_probe: { label: "Public endpoint checks", tone: "info" },
-  };
+  const project = workspace === undefined ? undefined : groupAlertProjects(alertSources()).find(item =>
+    item.sources.some(source => source.kind === "archive" ? source.workspace === workspace : source.target.archiveWorkspace === workspace),
+  );
+  const scopeQuery = project ? "?" + new URLSearchParams({ project: project.id }) : "";
+  const cloudRun = project?.sources.find(source => source.kind === "cloud-run" &&
+    source.target.archiveWorkspace === workspace && source.target.service === record.impacted_service);
+  const telemetryQuery = project && historicalInvestigationWindow(record.incident_at)
+    ? new URLSearchParams({ project: project.id, at: record.incident_at }) : undefined;
+  if (telemetryQuery && cloudRun?.kind === "cloud-run") telemetryQuery.set("service", cloudRun.target.service);
+  const traceQuery = telemetryQuery ? new URLSearchParams(telemetryQuery) : undefined;
+  const trace = evidence.find(item => item.source_type === "trace" && typeof item.payload.trace_id === "string" &&
+    /^(?!0{32}$)[a-f0-9]{32}$/i.test(item.payload.trace_id))?.payload.trace_id;
+  if (traceQuery && typeof trace === "string") traceQuery.set("trace", trace);
+  const recovery = record.immediate_recovery ?? guidance?.recovery;
+  const validation = record.verification_plan ?? guidance?.validation;
+  const finding = record.verified_mechanism ?? record.hypothesis;
   return <>
-    <PageHeader eyebrow="SAVED INVESTIGATION"
-      title={`${record.impacted_service ?? "Unknown workload"} · ${record.environment}`}
-      description={`Evidence recorded around ${formatCentralDateTime(record.incident_at)}`}>
-      <span className="pill info">{record.status}</span>
+    <div className="investigation-breadcrumb">
+      <Link href={`/incidents${scopeQuery}`}>Incidents</Link><span aria-hidden="true">/</span>
+      <Link href={`/investigations${scopeQuery}`}>Saved investigations</Link>
+    </div>
+    <PageHeader eyebrow="INCIDENT INVESTIGATION"
+      title={record.impacted_service ?? "Unknown workload"}
+      description={[project?.label, record.environment].filter(Boolean).join(" · ")}>
+      <span className={`pill ${record.status === "resolved" ? "healthy" : "info"}`}>{record.status}</span>
       {workspace === undefined && <Suspense><IncidentResponseLink id={record.id} /></Suspense>}
-      <a href={typeof workspace === "string" ? projectInvestigationHref(workspace, record.id, true)
+      <a className="button" href={typeof workspace === "string" ? projectInvestigationHref(workspace, record.id, true)
         : `/investigations/${record.id}/postmortem`}>Download draft postmortem</a>
     </PageHeader>
-    <p style={{ marginBottom: 16 }}><Link href="/investigations">All saved investigations</Link></p>
-    {record.detected_at && <article className="panel" style={{ marginBottom: 16 }}>
-      <div className="panel-title"><h2>Detection and recovery</h2></div>
-      <p>First failed check {formatCentralDateTime(record.incident_at)}</p>
-      <p>Incident detected {formatCentralDateTime(record.detected_at)}
-        {" · "}{Math.round((Date.parse(record.detected_at) - Date.parse(record.incident_at)) / 1000)} seconds from the first failed check</p>
-      <p>{record.restored_at
-        ? `Recovery confirmed ${formatCentralDateTime(record.restored_at)} · ${Math.round((Date.parse(record.restored_at) - Date.parse(record.incident_at)) / 1000)} seconds from the first failed check`
-        : "Recovery confirmation pending"}</p>
-    </article>}
-    {counts.size > 0 && <div className="visual-spacing">
-      <CountMix title="Preserved evidence" description="Types of records retained for this investigation"
-        entries={Array.from(counts, ([source, count]) => ({
-          label: types[source]?.label ?? source, tone: types[source]?.tone ?? "neutral", count,
-        }))} />
-    </div>}
-    <article className="panel" style={{ marginBottom: 16 }}>
-      <div className="panel-title"><div><h2>Finding and confidence boundary</h2>
-        <p>Captured findings are distinct from independently verified causation</p></div></div>
-      <p><strong>Working hypothesis:</strong> {record.hypothesis ?? "Not determined"}</p>
-      <p><strong>Verified mechanism:</strong> {record.verified_mechanism ?? "Not independently verified"}</p>
-      <p><strong>Initiating change:</strong> {record.initiating_change ?? "Not yet identified"}</p>
-      <p><strong>Initiating identity:</strong> {record.initiating_actor ?? "Not yet identified"}</p>
-      <p><strong>Immediate recovery:</strong> {record.immediate_recovery ?? guidance?.recovery ?? "Requires investigation"}</p>
-      <p><strong>Prevention:</strong> {record.recurrence_prevention ?? "Requires further evidence"}</p>
-      <p><strong>Verification:</strong> {record.verification_plan ?? guidance?.validation ?? "Requires validation"}</p>
-      {guidance && (!record.immediate_recovery || !record.verification_plan) &&
-        <p>Suggested recovery checks use source IDs {guidance.sourceIds.join(", ")}.</p>}
-      <p><strong>Limitations:</strong> {record.limitations ?? "No limitations recorded"}</p>
-    </article>
-    <article className="panel">
-      <div className="panel-title"><div><h2>Preserved evidence timeline</h2>
-        <p>{evidence.length} saved source record{evidence.length === 1 ? "" : "s"} · retained independently of raw telemetry · US Central Time</p></div></div>
-      {evidence.length === 0 ? <p>No evidence records have been stored for this investigation.</p> :
-        <div className="list visual-evidence-list">{evidence.map(item =>
-          <div className="list-item" key={item.id}><div style={{ width: "100%" }}>
-            <strong>{types[item.source_type]?.label ?? item.source_type} · {item.summary}</strong>
-            <p>Observed: {item.source_event_at ? <time dateTime={item.source_event_at}>{formatCentralDateTime(item.source_event_at)}</time> : "Unknown"}
-              {" · "}Captured: <time dateTime={item.captured_at}>{formatCentralDateTime(item.captured_at)}</time></p>
-            <small>Resource: {item.resource_name ?? "Unknown"} · Source ID: {item.source_event_id}</small>
-            <pre style={{ fontSize: 12, overflowWrap: "anywhere", whiteSpace: "pre-wrap", marginTop: 8 }}>
-              {JSON.stringify(item.payload, null, 2)}
-            </pre>
-          </div></div>
-        )}</div>}
-    </article>
+    <div className="investigation-workspace">
+      <div className="investigation-hero">
+        <section className="panel investigation-finding" aria-labelledby="investigation-finding-title">
+          <span className={`pill ${record.verified_mechanism ? "info" : "warning"}`}>
+            {record.verified_mechanism ? "Verified mechanism" : "Cause under investigation"}
+          </span>
+          <h2 id="investigation-finding-title">{finding ?? "Investigation awaiting evidence"}</h2>
+          {!record.initiating_change && <p className="investigation-confidence">Initiating change unverified</p>}
+          <dl className="investigation-times">
+            <div><dt>{record.detected_at ? "First failed check" : "First observed"}</dt><dd><time dateTime={record.incident_at}>{formatCentralDateTime(record.incident_at)}</time></dd></div>
+            {record.detected_at && <div><dt>Incident detected</dt><dd><time dateTime={record.detected_at}>{formatCentralDateTime(record.detected_at)}</time>
+              <small>{elapsedFrom(record.incident_at, record.detected_at)}</small></dd></div>}
+            {record.restored_at && <div><dt>Recovery confirmed</dt><dd><time dateTime={record.restored_at}>{formatCentralDateTime(record.restored_at)}</time>
+              <small>{elapsedFrom(record.incident_at, record.restored_at)}</small></dd></div>}
+          </dl>
+          {telemetryQuery && cloudRun && <div className="investigation-telemetry-links">
+            <Link href={`/logs?${telemetryQuery}`} prefetch={false}>Request logs around failure</Link>
+            {traceQuery && <Link href={`/traces?${traceQuery}`} prefetch={false}>Application traces around failure</Link>}
+          </div>}
+        </section>
+        <section className="panel investigation-recovery" aria-labelledby="investigation-recovery-title">
+          <h2 id="investigation-recovery-title">{record.status === "resolved" ? "Recovery guidance" : "What to do next"}</h2>
+          <p>{recovery ?? "Review the saved evidence before choosing a mitigation."}</p>
+          {validation && <div><h3>How to validate</h3><p>{validation}</p></div>}
+        </section>
+      </div>
+      <InvestigationEvidencePath steps={investigationSteps(record, evidence)} evidence={evidence}>
+        <details className="panel investigation-technical">
+          <summary>Technical findings</summary>
+          <dl>
+            {record.verified_mechanism && record.hypothesis && <div><dt>Working hypothesis</dt><dd>{record.hypothesis}</dd></div>}
+            <div><dt>Initiating change</dt><dd>{record.initiating_change ?? "Unverified"}</dd></div>
+            {record.initiating_actor && <div><dt>Initiating identity</dt><dd>{record.initiating_actor}</dd></div>}
+            {record.recurrence_prevention && <div><dt>Prevention</dt><dd>{record.recurrence_prevention}</dd></div>}
+            {guidance && (!record.immediate_recovery || !record.verification_plan) &&
+              <div><dt>Recovery guidance sources</dt><dd>{guidance.sourceIds.map(id => <code key={id}>{id}</code>)}</dd></div>}
+            {record.limitations && <div><dt>Coverage and limits</dt><dd>{record.limitations}</dd></div>}
+          </dl>
+        </details>
+      </InvestigationEvidencePath>
+    </div>
   </>;
 }
