@@ -17,6 +17,15 @@ const cases = [
   ["unrelated destination before the legitimate matching CIDR", "policy_corroborated", f => {
     f.snapshot.policies[0].spec.destinations.unshift({ cidr: "203.0.113.0/24" });
   }],
+  ["legacy receiver name field", "policy_corroborated", f => {
+    for (const { jsonPayload: { instance } } of f.entries) {
+      instance.instance_name = instance.vm_name;
+      delete instance.vm_name;
+    }
+  }],
+  ["conflicting modern and legacy receiver names", "unverified", f => {
+    f.entries[0].jsonPayload.instance.instance_name = "other-instance";
+  }],
   ["duplicate firewall delivery", "policy_corroborated", f => f.entries.push(structuredClone(f.entries[0]))],
   ["policy missing", "firewall_mismatch", f => { f.snapshot = undefined; }],
   ["stale policy", "firewall_mismatch", f => { f.snapshot.capturedAt = new Date(Date.parse(f.attempts.failed.at) - 301000).toISOString(); }],
@@ -29,7 +38,7 @@ const cases = [
   }],
   ["no destination deny record after a pre-firewall drop", "unverified", f => { f.entries.shift(); }],
   ["routing timeout with no denied flow", "unverified", f => { f.entries[0].jsonPayload.connection.dest_ip = "198.51.100.24"; }],
-  ["unrelated destination firewall", "unverified", f => { f.entries[0].jsonPayload.instance.instance_name = "other-instance"; }],
+  ["unrelated destination firewall", "unverified", f => { f.entries[0].jsonPayload.instance.vm_name = "other-instance"; }],
   ["source port mismatch", "unverified", f => { f.entries[0].jsonPayload.connection.src_port++; }],
   ["contradictory allow and deny records", "unverified", f => {
     const other = structuredClone(f.entries[0]);

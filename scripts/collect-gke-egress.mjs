@@ -86,7 +86,7 @@ async function readFirewall(input) {
   const filter = [
     'log_id("compute.googleapis.com/firewall")',
     `jsonPayload.instance.project_id="${receiver.project}"`,
-    `jsonPayload.instance.instance_name="${receiver.instance}"`,
+    `(jsonPayload.instance.vm_name="${receiver.instance}" OR jsonPayload.instance.instance_name="${receiver.instance}")`,
     `jsonPayload.instance.zone="${receiver.zone}"`,
     'jsonPayload.connection.protocol=6',
     `jsonPayload.connection.dest_ip="${failed.destIp}"`,

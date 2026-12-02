@@ -49,7 +49,9 @@ function matchesLog(entry, receiver, attempt, wireIp) {
   const rule = payload?.rule_details;
   return entry?.logName === `projects/${receiver.project}/logs/compute.googleapis.com%2Ffirewall` &&
     token(entry.insertId) && validTime(entry.timestamp) && Math.abs(Date.parse(entry.timestamp) - Date.parse(attempt.at)) <= FLOW_MS &&
-    instance?.project_id === receiver.project && instance?.instance_name === receiver.instance && instance?.zone === receiver.zone &&
+    instance?.project_id === receiver.project && instance?.zone === receiver.zone &&
+    (instance?.vm_name ?? instance?.instance_name) === receiver.instance &&
+    (instance?.instance_name === undefined || instance.instance_name === receiver.instance) &&
     String(rule?.direction ?? "").toUpperCase() === "INGRESS" &&
     connection?.protocol === 6 && connection.src_ip === wireIp && connection.src_port === attempt.sourcePort &&
     connection.dest_ip === attempt.destIp && connection.dest_port === attempt.destPort;
