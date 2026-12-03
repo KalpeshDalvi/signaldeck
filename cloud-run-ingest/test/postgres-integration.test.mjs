@@ -94,7 +94,7 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
     };
     const ingest = await startService(t, "cloud-run-ingest/server.js", 18079, {
       ...env, PGUSER: "signaldeck_test_ingest", SIGNALDECK_INGESTION_KEY: key,
-      SIGNALDECK_ARCHIVE_ENABLED: "true",
+      SIGNALDECK_ARCHIVE_ENABLED: "true", SIGNALDECK_NETWORK_EVIDENCE_KEY: "ci-network-key",
     });
     const ready = await fetch(`${ingest.origin}/ready`);
     assert.equal(ready.status, 200);
@@ -108,6 +108,33 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
       assert.deepEqual(await response.json(), { backend: "postgresql", accepted: 1 });
     };
     const observedAt = new Date();
+    const networkLog = (name, reference, observed) => ({
+      timeUnixNano: (BigInt(observed) * 1_000_000n).toString(),
+      body: { stringValue: "Network fixture" },
+      attributes: [
+        { key: "event.name", value: { stringValue: name } },
+        { key: "signaldeck.network.source_ref", value: { stringValue: reference } },
+      ],
+    });
+    const sendNetwork = record => fetch(`${ingest.origin}/v1/network-evidence`, {
+      method: "POST", headers: { Authorization: "Bearer ci-network-key", "Content-Type": "application/json" },
+      body: JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: [record] }] }] }),
+    });
+    const flow = networkLog("signaldeck.network.firewall_decision", "gcp:fixture-flow", observedAt.valueOf());
+    const results = await Promise.all([sendNetwork(flow), sendNetwork(flow)]);
+    assert.deepEqual(results.map(result => result.status), [202, 202], ingest.errors());
+    const prior = networkLog("signaldeck.gke.snat_snapshot", "k8s:fixture-policy:1", observedAt.valueOf());
+    const later = networkLog("signaldeck.gke.snat_snapshot", "k8s:fixture-policy:1", observedAt.valueOf() + 500);
+    assert.equal((await sendNetwork(prior)).status, 202);
+    assert.equal((await sendNetwork(later)).status, 202);
+    const { rows: sourceCounts } = await admin.query(`
+      SELECT attributes->>'signaldeck.network.source_ref' AS source, count(*)::int AS count
+      FROM public.telemetry_events
+      WHERE attributes->>'signaldeck.network.source_ref' IN ('gcp:fixture-flow','k8s:fixture-policy:1')
+      GROUP BY source ORDER BY source
+    `);
+    assert.deepEqual(sourceCounts, [{ source: "gcp:fixture-flow", count: 1 }, { source: "k8s:fixture-policy:1", count: 2 }]);
+
     const failure = traceFixture(500, "checkout", observedAt);
     await postTrace(failure);
     await postTrace(failure);
