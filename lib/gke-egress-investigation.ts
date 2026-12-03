@@ -70,7 +70,8 @@ function firewallDecision(decisions: Observation[], probe: Observation, tuple: F
   const first = matching[0];
   return first && matching.every(record => record.attributes["network.firewall.verdict"] === verdict &&
     firewallRule(record) === firewallRule(first) &&
-    record.attributes["network.firewall.allowed_source_cidr"] === first.attributes["network.firewall.allowed_source_cidr"])
+    (verdict === "DENY" ||
+      record.attributes["network.firewall.allowed_source_cidr"] === first.attributes["network.firewall.allowed_source_cidr"]))
     ? first : null;
 }
 
@@ -110,8 +111,8 @@ export function investigateGkeEgress(
 
     const denied = firewallDecision(decisions, failed, failedFlow, "DENY");
     if (!denied) continue;
-    const cidr = denied.attributes["network.firewall.allowed_source_cidr"];
-    if (cidr === undefined && firewallRule(denied) && !deniedFlow) {
+    const legacyDenyRange = denied.attributes["network.firewall.allowed_source_cidr"];
+    if (legacyDenyRange === undefined && firewallRule(denied) && !deniedFlow) {
       const endpoint = `${failedFlow.destination}:${failedFlow.destinationPort}`;
       deniedFlow = {
         source: "Network observations",
@@ -131,8 +132,6 @@ export function investigateGkeEgress(
         limitations: "The node-source control, effective masquerading policy and initiating change remain unverified.",
       };
     }
-    if (typeof cidr !== "string" || contains(cidr, pod) !== false || contains(cidr, node) !== true) continue;
-
     for (const control of probes) {
       const elapsed = Date.parse(control.observed_at) - Date.parse(failed.observed_at);
       if (control.attributes["network.probe.result"] !== "connected" ||
@@ -144,7 +143,9 @@ export function investigateGkeEgress(
       if (!controlFlow || controlFlow.source !== node ||
           controlFlow.destination !== failedFlow.destination || controlFlow.destinationPort !== failedFlow.destinationPort) continue;
       const allowed = firewallDecision(decisions, control, controlFlow, "ALLOW");
-      if (!allowed || allowed.attributes["network.firewall.allowed_source_cidr"] !== cidr) continue;
+      const cidr = allowed?.attributes["network.firewall.allowed_source_cidr"];
+      if (!allowed || typeof cidr !== "string" || contains(cidr, pod) !== false || contains(cidr, node) !== true ||
+          (legacyDenyRange !== undefined && legacyDenyRange !== cidr)) continue;
       const controlSpan = records.find(trace => trace.signal_type === "trace" && trace.trace_id === control.trace_id &&
         trace.span_id === control.span_id && trace.service_name === control.service_name &&
         sameWorkspaceAndEnvironment(trace, control) && near(trace, control, FLOW_WINDOW_MS) &&

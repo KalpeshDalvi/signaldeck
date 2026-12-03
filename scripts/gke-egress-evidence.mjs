@@ -133,7 +133,7 @@ export function buildEgressEvidence(input, entries, snapshot) {
   if (!cidr) return { status: "unverified_firewall_source_range", payload: null };
 
   const logs = [
-    ...connectionRecords(failed, denied, "DENY", receiver, cidr),
+    ...connectionRecords(failed, denied, "DENY", receiver),
     ...connectionRecords(control, allowed, "ALLOW", receiver, cidr),
   ];
 
