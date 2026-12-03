@@ -1,5 +1,5 @@
 import http from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import pg from "pg";
 import { archiveBatch } from "./investigation-archive.js";
 import { configuredTraceSource, readProjectTraceBatch, saveProjectTraces } from "./project-traces.js";
@@ -126,21 +126,28 @@ function markNetworkEvidence(records, trusted) {
     if (record.signal_type !== "log" || !origin ||
         typeof reference !== "string" || !/^[A-Za-z0-9_:/.@-]{1,320}$/.test(reference)) return false;
     attrs[NETWORK_PROVENANCE] = origin;
+    // A policy revision can be independently observed more than once. Preserve each snapshot time.
+    const identity = [record.workspace_id, record.service_name, record.environment, origin, reference,
+      attrs["k8s.cluster.uid"], attrs["k8s.node.name"], origin === "gke_policy_read" ? record.observed_at : null];
+    const hex = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+    record.id = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-");
   }
   return true;
 }
 
-async function save(records) {
+async function save(records, trustedNetwork) {
   if (!records.length) return;
   if (records.length > MAX_RECORDS) {const e=new Error("batch_limit_exceeded");e.status=413;throw e;}
+  const fields = trustedNetwork ? ["id", ...FIELDS] : FIELDS;
   const params=[], tuples=[];
   records.forEach((r,i)=>{
-    const row=FIELDS.map(k=>k==="attributes"?JSON.stringify(r[k]??{}):(r[k]??null));
-    const offset=i*FIELDS.length;
+    const row=fields.map(k=>k==="attributes"?JSON.stringify(r[k]??{}):(r[k]??null));
+    const offset=i*fields.length;
     params.push(...row);
     tuples.push("("+row.map((_,j)=>"$"+(offset+j+1)).join(",")+")");
   });
-  const sql="INSERT INTO telemetry_events ("+FIELDS.join(",")+") VALUES "+tuples.join(",");
+  const sql="INSERT INTO telemetry_events ("+fields.join(",")+") VALUES "+tuples.join(",")+
+    (trustedNetwork ? " ON CONFLICT DO NOTHING" : "");
   if (!ARCHIVE_ENABLED) {
     await pool.query(sql,params);
     return;
@@ -225,7 +232,7 @@ const server = http.createServer(async (req,res)=>{
     if (!markNetworkEvidence(records, trustedNetwork) || (trustedNetwork && !records.length)) {
       return json(res, 400, {error:"invalid_network_evidence"});
     }
-    await save(records);
+    await save(records, trustedNetwork);
     return json(res,202,{backend:"postgresql",accepted:records.length});
   } catch (err) {
     if (projectTraceSource) {
