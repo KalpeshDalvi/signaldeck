@@ -112,7 +112,7 @@ function traceFixture(status, hasFailedDependency = false) {
 }
 
 test("disposable browser completes a linked incident and retains its resolution after replay",
-  { skip: !dbUrl, timeout: 90_000 }, async t => {
+  { skip: !dbUrl, timeout: 120_000 }, async t => {
     const database = new URL(dbUrl);
     assert.equal(database.protocol, "postgresql:");
     assert.equal(database.hostname, "127.0.0.1");
@@ -586,6 +586,24 @@ test("disposable browser completes a linked incident and retains its resolution 
       await page.goto(production.origin + "/correlation?project=lab&project=gcp-fixture-project");
       await labSection.getByRole("heading", { name: "Observed failed paths" }).waitFor();
       await labSection.locator(".project-path").filter({ hasText: "inventory" }).waitFor();
+      const map = labSection.getByRole("figure", { name: "Application flow", exact: true });
+      const inventory = map.getByRole("button", { name: /Service · lab inventory/ });
+      await inventory.focus();
+      await inventory.press("Enter");
+      assert.equal(await inventory.getAttribute("aria-pressed"), "true");
+      const connection = map.getByRole("region", { name: "Selected component evidence" });
+      const spanLink = connection.getByRole("link", { name: "Open supporting trace" });
+      await spanLink.waitFor();
+      const mappedTrace = new URL(await spanLink.getAttribute("href"), production.origin);
+      assert.equal(mappedTrace.searchParams.get("trace"), failure.traceId);
+      assert.ok(mappedTrace.searchParams.has("at"));
+      const cloudMap = page.locator("#project-source-cloud-run-spacical-interiors").locator("xpath=ancestor::section")
+        .getByRole("figure", { name: "Application flow", exact: true });
+      await cloudMap.getByRole("button", { name: /Revision.*spacical-interiors-fixture/ }).waitFor();
+      await cloudMap.getByRole("button", { name: /Unidentified dependency/ }).waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.setViewportSize({ width: 1280, height: 720 });
       await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
       await labSection.getByRole("link", { name: "Open trace" }).click();
       await page.waitForURL(url => url.pathname === "/traces" && url.searchParams.get("trace") === failure.traceId);
@@ -772,6 +790,12 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.ok(await page.locator(".evidence-record[open] summary").evaluate(element => element === document.activeElement));
       assert.equal(await page.getByText(/private fixture body/).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.getByRole("link", { name: "Application flow around failure" }).click();
+      await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
+      await page.getByRole("figure", { name: "Application flow", exact: true }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("at"), failureSample.observedAt);
+      assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
+      await page.goto(restartedProduction.origin + detectedRca);
       await page.getByRole("link", { name: "Request logs around failure" }).click();
       await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
       await page.getByRole("heading", { name: "Request logs" }).waitFor();

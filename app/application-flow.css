@@ -1,0 +1,112 @@
+.application-flow {
+  margin: 0 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.application-flow figcaption,
+.application-flow > p,
+.application-flow-evidence {
+  padding: 14px 16px;
+}
+.application-flow figcaption h3,
+.application-flow-evidence h4 {
+  margin: 0 0 4px;
+}
+.application-flow figcaption p,
+.application-flow-evidence p {
+  margin: 0;
+  color: var(--muted);
+}
+.application-flow-scroll {
+  overflow-x: auto;
+  border-block: 1px solid var(--line);
+  background: radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0 / 16px 16px, var(--bg);
+}
+.application-flow-canvas {
+  position: relative;
+}
+.application-flow-node {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  padding: 10px;
+  text-align: left;
+  color: inherit;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.application-flow-node strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.application-flow-node small {
+  color: var(--muted);
+}
+.application-flow-node[data-kind="Dependency"] {
+  border-style: dashed;
+}
+.application-flow-node[data-linked="true"] {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+}
+.application-flow-node[aria-pressed="true"],
+.application-flow-node:focus-visible,
+.application-flow-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.application-flow-line {
+  --connection: var(--muted);
+  position: absolute;
+  height: 2px;
+  background: var(--connection);
+  opacity: .45;
+  transform-origin: 0 center;
+  pointer-events: none;
+}
+.application-flow-line[data-active="true"] {
+  --connection: var(--accent);
+  opacity: 1;
+}
+.application-flow-line[data-failed="true"] {
+  --connection: var(--danger, #fa8296);
+}
+.application-flow-line::after {
+  position: absolute;
+  content: "";
+  right: -1px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--connection);
+  border-top: 2px solid var(--connection);
+  transform: rotate(45deg);
+}
+.application-flow-evidence ul {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+.application-flow-evidence li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.application-flow-evidence li > span:nth-child(2) {
+  color: var(--muted);
+}
+@media (max-width: 640px) {
+  .application-flow-evidence li {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

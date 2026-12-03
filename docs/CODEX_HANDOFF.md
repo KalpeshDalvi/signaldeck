@@ -343,6 +343,14 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - The isolated Autopilot drill recorded a real Pod-sourced deny at 1:45:20 PM CST and a node-sourced allow with HTTP 200 from the same Pod and destination at 1:46:55 PM CST. The original firewall entry IDs are `1d4q6b8f33wr4f` and `12wju6mfsjpfh4`. The temporary NoSNAT comparison changed the disposition of the single disposable destination and the original GKE policy was restored. SignalDeck replayed the live records through its dedicated evidence route, disposable PostgreSQL, and the browser RCA to verify the mechanism and recovery. Live tenant ingest and archive were outside the isolated replay.
 - Native firewall records use `instance.vm_name`. PR #35 now queries and parses that field, accepts earlier fixtures that use `instance_name`, and rejects conflicting names. [Provider record format](https://docs.cloud.google.com/firewall/docs/vpc-log-format#instancedetails)
 
+### Continuous Spacical application logs · December 2, 2026 Central
+
+Cloud Run routes 100% of Spacical customer traffic to `spacical-interiors-structured-logs-v1`, built from clean app commit `3ebd4bd` with the structured logging setting enabled. The preview, 10% canary and canonical homepage returned HTTP 200. A sampled request to the public hostname opened the exact span lineage in the signed-in dashboard. The structured failure fields were proven in the preceding zero-traffic test. The existing 10% trace sampling configuration applies. The preview tag was removed. The rollback revision is `spacical-interiors-project-otel-v5`.
+
+### Application flow candidate · December 2, 2026 Central
+
+Project Correlation shows an interactive application map for Cloud Run and Lab. It derives request-to-revision relationships from scoped request logs and service-to-service edges from same-trace OpenTelemetry ancestry. Each edge opens supporting telemetry. Saved Cloud Run investigations link to the affected service and incident time. Unknown downstream identities stay labeled as unidentified. The unit and disposable Chromium checks passed, including workspace and environment isolation, evidence links, keyboard interaction, and mobile layout.
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

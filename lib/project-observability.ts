@@ -105,7 +105,7 @@ async function readProjectSpans(source: Lab, minutes: number, appWorkspace?: str
 
 export async function readProjectObservations(sources: AlertSource[], view: ProjectView, minutes: number, range?: ObservationRange, trace?: string) {
   const observations: ProjectObservation[] = [];
-  const reader = view === "traces" || view === "overview" || view === "logs"
+  const reader = view !== "incidents"
     ? alertSources().find((source): source is Lab => source.kind === "archive") : undefined;
   const appWorkspace = process.env.SIGNALDECK_APP_SPANS_WORKSPACE;
   const overviewWorkspaces = new Map<string, ReturnType<typeof listProjectAvailability>>();
@@ -122,8 +122,8 @@ export async function readProjectObservations(sources: AlertSource[], view: Proj
     const batch = sources.slice(offset, offset + 5).map(async (source): Promise<ProjectObservation> => {
       if (source.kind === "cloud-run") {
         const [requests, containerLogs, appSpans, checks] = await Promise.all([
-          readCloudRunRequests(source.target, { errorsOnly: view === "incidents" || view === "correlation",
-            minutes: view === "logs" || view === "traces" ? minutes : 1440, range }),
+          readCloudRunRequests(source.target, { errorsOnly: view === "incidents",
+            minutes: view === "logs" || view === "traces" || view === "correlation" ? minutes : 1440, range }),
           view === "logs" ? readCloudRunContainerLogs(source.target, minutes, range) : null,
           reader && appWorkspace && source.target.archiveWorkspace === appWorkspace && (view !== "logs" || source.target.containerLogView)
             ? readProjectSpans(reader, minutes, appWorkspace, range, trace) : null,
