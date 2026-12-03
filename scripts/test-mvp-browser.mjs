@@ -586,6 +586,24 @@ test("disposable browser completes a linked incident and retains its resolution 
       await page.goto(production.origin + "/correlation?project=lab&project=gcp-fixture-project");
       await labSection.getByRole("heading", { name: "Observed failed paths" }).waitFor();
       await labSection.locator(".project-path").filter({ hasText: "inventory" }).waitFor();
+      const map = labSection.getByRole("figure", { name: "Application flow", exact: true });
+      const inventory = map.getByRole("button", { name: /Service · lab inventory/ });
+      await inventory.focus();
+      await inventory.press("Enter");
+      assert.equal(await inventory.getAttribute("aria-pressed"), "true");
+      const connection = map.getByRole("region", { name: "Selected component evidence" });
+      const spanLink = connection.getByRole("link", { name: "Open supporting trace" });
+      await spanLink.waitFor();
+      const mappedTrace = new URL(await spanLink.getAttribute("href"), production.origin);
+      assert.equal(mappedTrace.searchParams.get("trace"), failure.traceId);
+      assert.ok(mappedTrace.searchParams.has("at"));
+      const cloudMap = page.locator("#project-source-cloud-run-spacical-interiors").locator("xpath=ancestor::section")
+        .getByRole("figure", { name: "Application flow", exact: true });
+      await cloudMap.getByRole("button", { name: /Revision.*spacical-interiors-fixture/ }).waitFor();
+      await cloudMap.getByRole("button", { name: /Unidentified dependency/ }).waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.setViewportSize({ width: 1280, height: 720 });
       await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
       await labSection.getByRole("link", { name: "Open trace" }).click();
       await page.waitForURL(url => url.pathname === "/traces" && url.searchParams.get("trace") === failure.traceId);

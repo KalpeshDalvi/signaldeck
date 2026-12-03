@@ -151,6 +151,12 @@ Lab Overview, Correlation, and Traces read the optional `GET /v1/project-spans` 
 
 After approval, stage the reader and dashboard revisions behind their existing access controls. The production preview can use the reader's tag URL with the existing canonical audience override. Verify the workspace allowlist, old credentials, each new project view, spans in the selected time window, and the masked failure and empty states. Then promote the reader and the production dashboard. Keep the previous revisions as rollback targets. This rollout uses existing schema, read roles, and request-log views.
 
+### Application flow diagram
+
+The production Correlation view builds a separate application map for each selected source. Cloud Run request logs show which service revisions actually served requests. OpenTelemetry contributes cross-service parent-child edges within the same workspace, environment and trace. Client spans whose destination is unavailable appear as an unidentified dependency. Request links open the scoped log view. Trace links open the selected evidence trace in its time window.
+
+The map shows traffic present in the selected sample and ranks failed connections first when the number of edges exceeds its display budget. Absence of a component or connection is inconclusive. The existing RCA can still show independent firewall and policy evidence in the Lab traffic diagram.
+
 ## Production incident history and Cloud Run RCA
 
 Production **Incidents → Incident history** and **Saved investigations** use the project selection to load workspace-scoped saved records. A saved RCA includes the persisted findings, projected evidence and original source identifiers. Lab operators open the existing response workspace for lifecycle edits. This release exposes the persisted Cloud Run lifecycle state for review.

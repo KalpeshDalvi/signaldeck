@@ -89,7 +89,7 @@ jobs:
       - name: Verify archived evidence rendering
         run: npx tsx --test lib/test/time.test.ts lib/test/investigation-postmortem.test.ts lib/test/incident-recovery.test.ts
       - name: Verify Cloud Run request monitor scope
-        run: npx tsx --test lib/test/cloud-run-monitor.test.ts
+        run: npx tsx --test lib/test/cloud-run-monitor.test.ts lib/test/application-flow.test.ts
       - name: Replay Autopilot egress evidence and score causal findings
         run: npm run test:egress-rca
       - name: Typecheck dashboard

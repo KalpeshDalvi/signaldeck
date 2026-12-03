@@ -2,12 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
+import { ApplicationFlowMap } from "@/components/ApplicationFlowMap";
 import { CloudRunRequestActivity } from "@/components/CloudRunRequestActivity";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectLiveRefresh } from "@/components/ProjectLiveRefresh";
 import { IncidentRows } from "@/components/ProjectHistory";
 import { CountMix, RankedBars, TimeVolume } from "@/components/TelemetryVisuals";
 import { TraceWaterfall } from "@/components/TraceWaterfall";
+import { buildApplicationFlow } from "@/lib/application-flow";
 import { formatDuration, percentile } from "@/lib/analytics";
 import { cloudRunMonitorHref, correlateCloudRunLogs, type CloudRunRequest } from "@/lib/cloud-run-monitor";
 import { groupAlertProjects, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
@@ -135,6 +137,19 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace, ran
             {source.kind === "archive" ? `Open Lab ${views[view].title.toLowerCase()}` : "Open request details"}
           </Link>
         </div>
+        {view === "correlation" && (observation.kind === "archive"
+          ? <ApplicationFlowMap key={`flow-${source.id}-${minutes}`}
+              flow={buildApplicationFlow(observation.spans?.status === "available" ? observation.spans.records : [],
+                { workspace: observation.source.workspace })}
+              tracesHref={viewHref("traces", [source.id], { minutes })} />
+          : <ApplicationFlowMap key={`flow-${source.id}-${minutes}`}
+              flow={buildApplicationFlow(observation.appSpans?.status === "available" ? observation.appSpans.records : [], {
+                workspace: observation.source.target.archiveWorkspace ?? "",
+                cloudRun: { service: observation.source.target.service,
+                  requests: observation.requests.status === "available" ? observation.requests.requests : [] },
+              })}
+              tracesHref={viewHref("traces", [`gcp-${observation.source.target.project}`], { minutes, service: observation.source.target.service })}
+              requestsHref={viewHref("logs", [`gcp-${observation.source.target.project}`], { minutes, service: observation.source.target.service })} />)}
         {observation.kind === "archive"
           ? <LabObservationPanel observation={observation} view={view} minutes={minutes} selectedIds={selectedIds} trace={trace} at={queryContext.at} />
           : <>
@@ -332,12 +347,11 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
         <div><span>Revisions with errors</span><strong>{revisions.size}</strong></div>
       </div>
       {failures.length ? <RankedBars title="Server errors by revision"
-        description="HTTP 5xx request logs from the past 24 hours, up to 100 entries per service."
+        description="HTTP 5xx in the returned Cloud Run request sample."
         entries={[...revisions.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
           .map(([label, count]) => ({ label, count, tone: "danger", href: errorLink }))} />
-        : <p className="muted">No HTTP 5xx request logs in the past 24 hours.</p>}
-      <p className="muted">{view === "incidents" ? "These are request failure signals. Saved incidents require a connected incident source." :
-        "Revision counts show where errors were observed. Dependency correlation requires application spans."}</p>
+        : <p className="muted">No HTTP 5xx request logs in this sample.</p>}
+      {view === "incidents" && <p className="muted">Saved incidents require a connected incident source.</p>}
     </>;
   }
 
