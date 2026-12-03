@@ -1147,7 +1147,7 @@ test("disposable browser completes a linked incident and retains its resolution 
       await panel.getByText("Firewall denial confirmed", { exact: true }).waitFor();
       await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
       assert.equal(await panel.getByRole("figure", { name: "Traffic diagram" }).count(), 0);
-      await db.query(`DELETE FROM public.telemetry_events WHERE workspace_id='default' AND signal_type='log'`);
+      // A late control can corroborate the already stored passive denial.
 
       const unrelatedPolicy = structuredClone(autopilot.snapshot);
       unrelatedPolicy.policies[0].spec.destinations[0].cidr = "203.0.113.0/24";

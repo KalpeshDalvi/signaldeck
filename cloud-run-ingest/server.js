@@ -126,9 +126,10 @@ function markNetworkEvidence(records, trusted) {
     if (record.signal_type !== "log" || !origin ||
         typeof reference !== "string" || !/^[A-Za-z0-9_:/.@-]{1,320}$/.test(reference)) return false;
     attrs[NETWORK_PROVENANCE] = origin;
-    // A policy revision can be independently observed more than once. Preserve each snapshot time.
+    // Include the observation time, since a policy revision can be independently observed more than once.
     const identity = [record.workspace_id, record.service_name, record.environment, origin, reference,
-      attrs["k8s.cluster.uid"], attrs["k8s.node.name"], origin === "gke_policy_read" ? record.observed_at : null];
+      attrs["k8s.cluster.uid"], attrs["k8s.node.name"], record.observed_at,
+      attrs["source.address"], attrs["source.port"], attrs["destination.address"], attrs["destination.port"]];
     const hex = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     record.id = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-");
   }
