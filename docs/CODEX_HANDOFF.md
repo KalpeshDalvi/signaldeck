@@ -363,6 +363,13 @@ Cloud Run routes 100% of Spacical customer traffic to `spacical-interiors-struct
 
 Project Correlation shows an interactive application map for Cloud Run and Lab. It derives request-to-revision relationships from scoped request logs and service-to-service edges from same-trace OpenTelemetry ancestry. Each edge opens supporting telemetry. Saved Cloud Run investigations link to the affected service and incident time. Unknown downstream identities stay labeled as unidentified. The unit and disposable Chromium checks passed, including workspace and environment isolation, evidence links, keyboard interaction, and mobile layout.
 
+### Approved application flow and endpoint audit release · December 2, 2026 Central
+
+- The production dashboard and reader serve `signaldeck-production-flow-audit-v1` and `signaldeck-read-api-endpoint-audit-v1` at 100%. The signed-in canonical dashboard showed Application flow in Correlation and opened a saved incident's scoped time window. IAP remains active and the temporary tags were removed. Rollback targets are `signaldeck-production-application-flow-v1` and `signaldeck-read-api-incident-workspace-v1`.
+- On-demand backup `1796259133580` succeeded. Managed import `f90424d6-4179-41ad-ab73-c67900000032` applied migration 013 and registered the approved Spacical public endpoint. The import-object binding was removed. The probe retains its one-minute schedule. To disable audit enrichment, remove its audit-view setting or restore the preceding job image and environment configuration.
+- Read-only production execution `signaldeck-endpoint-probe-kctd5` located the historical Spacical Cloud Run IAP update. The runtime identity was denied access to the broader log view and an unrelated database workspace. Scheduled endpoint observations remained healthy. Automatic archival of a new live IAP failure is pending the next eligible incident. The combined disposable PostgreSQL and browser exercise verified delayed capture, deduplication, RCA Change display, and the incident-time flow.
+- The approved rollout is recorded with backup, runtime, and CI evidence in [issue #7](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7363907943). Continuous GKE onboarding still needs a registered workload and a firewall-logged destination.
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**
