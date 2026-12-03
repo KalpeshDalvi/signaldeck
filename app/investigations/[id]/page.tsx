@@ -93,6 +93,7 @@ export default async function SavedInvestigationPage({ params, searchParams }: {
               <small>{elapsedFrom(record.incident_at, record.restored_at)}</small></dd></div>}
           </dl>
           {telemetryQuery && cloudRun && <div className="investigation-telemetry-links">
+            <Link href={`/correlation?${telemetryQuery}`} prefetch={false}>Application flow around failure</Link>
             <Link href={`/logs?${telemetryQuery}`} prefetch={false}>Request logs around failure</Link>
             {traceQuery && <Link href={`/traces?${traceQuery}`} prefetch={false}>Application traces around failure</Link>}
           </div>}

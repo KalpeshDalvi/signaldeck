@@ -112,7 +112,7 @@ function traceFixture(status, hasFailedDependency = false) {
 }
 
 test("disposable browser completes a linked incident and retains its resolution after replay",
-  { skip: !dbUrl, timeout: 90_000 }, async t => {
+  { skip: !dbUrl, timeout: 120_000 }, async t => {
     const database = new URL(dbUrl);
     assert.equal(database.protocol, "postgresql:");
     assert.equal(database.hostname, "127.0.0.1");
@@ -790,6 +790,12 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.ok(await page.locator(".evidence-record[open] summary").evaluate(element => element === document.activeElement));
       assert.equal(await page.getByText(/private fixture body/).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.getByRole("link", { name: "Application flow around failure" }).click();
+      await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
+      await page.getByRole("figure", { name: "Application flow", exact: true }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("at"), failureSample.observedAt);
+      assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
+      await page.goto(restartedProduction.origin + detectedRca);
       await page.getByRole("link", { name: "Request logs around failure" }).click();
       await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
       await page.getByRole("heading", { name: "Request logs" }).waitFor();

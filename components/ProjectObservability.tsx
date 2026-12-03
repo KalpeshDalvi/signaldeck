@@ -55,10 +55,9 @@ export function ProjectObservability({ sources, view, params }: {
   const { path, title, description } = views[view];
   const minutes = projectTraceRanges.find(([value]) => String(value) === params.minutes)?.[0] ?? (view === "logs" ? 60 : 1440);
   const hasRange = view === "traces" || view === "correlation" || view === "logs";
-  const telemetryView = view === "traces" || view === "logs";
-  const at = telemetryView ? params.at : undefined;
+  const at = hasRange ? params.at : undefined;
   const range = typeof at === "string" ? historicalInvestigationWindow(at) : null;
-  const service = telemetryView ? params.service : undefined;
+  const service = hasRange ? params.service : undefined;
   const trace = typeof params.trace === "string" && /^(?!0{32}$)[a-f0-9]{32}$/i.test(params.trace) ? params.trace.toLowerCase() : undefined;
   const selectedSources = selection.projects.flatMap(project => project.sources);
   const displayedSources = service ? selectedSources.filter(source => source.kind === "cloud-run" && source.target.service === service) : selectedSources;
@@ -149,7 +148,7 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace, ran
                   requests: observation.requests.status === "available" ? observation.requests.requests : [] },
               })}
               tracesHref={viewHref("traces", [`gcp-${observation.source.target.project}`], { minutes, service: observation.source.target.service })}
-              requestsHref={viewHref("logs", [`gcp-${observation.source.target.project}`], { minutes, service: observation.source.target.service })} />)}
+              requestsHref={viewHref("logs", [`gcp-${observation.source.target.project}`], { minutes, service: observation.source.target.service, at: queryContext.at })} />)}
         {observation.kind === "archive"
           ? <LabObservationPanel observation={observation} view={view} minutes={minutes} selectedIds={selectedIds} trace={trace} at={queryContext.at} />
           : <>

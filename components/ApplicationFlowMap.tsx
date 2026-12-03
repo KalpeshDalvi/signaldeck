@@ -88,7 +88,10 @@ export function ApplicationFlowMap({ flow, tracesHref, requestsHref }: {
         {related.length ? <ul>
           {related.map(edge => <li key={edge.source + edge.destination + edge.kind}>
             <span><strong>{nodes.get(edge.source)?.label}</strong> <span aria-label="to">→</span> <strong>{nodes.get(edge.destination)?.label}</strong></span>
-            <span>{edge.observations} {edge.kind === "Request logs" ? "requests" : "spans"} · {edge.errors} {edge.kind === "Request logs" ? "HTTP 5xx" : "errors"}</span>
+            <span>{edge.observations} {edge.kind === "Request logs"
+              ? edge.observations === 1 ? "request" : "requests"
+              : edge.observations === 1 ? "span" : "spans"} · {edge.errors} {edge.kind === "Request logs"
+                ? "HTTP 5xx" : edge.errors === 1 ? "error" : "errors"}</span>
             {edge.sample ? <Link href={evidenceLink(tracesHref, edge.sample)} prefetch={false}>Open supporting trace</Link>
               : requestsHref ? <Link href={requestsHref} prefetch={false}>Open request logs</Link> : null}
           </li>)}
