@@ -370,6 +370,12 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 - Read-only production execution `signaldeck-endpoint-probe-kctd5` located the historical Spacical Cloud Run IAP update. The runtime identity was denied access to the broader log view and an unrelated database workspace. Scheduled endpoint observations remained healthy. Automatic archival of a new live IAP failure is pending the next eligible incident. The combined disposable PostgreSQL and browser exercise verified delayed capture, deduplication, RCA Change display, and the incident-time flow.
 - The approved rollout is recorded with backup, runtime, and CI evidence in [issue #7](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7363907943). Continuous GKE onboarding still needs a registered workload and a firewall-logged destination.
 
+### Project trace selection candidate · December 3, 2026 Central
+
+- **Verified live, read-only.** The signed-in production Lab returned the same 50 trace IDs for the 15-minute and 24-hour ranges. Two selected rows opened different trace IDs with the same `POST · HTTP 200` operation. This is consistent with the Lab traffic generator repeatedly sending checkout requests and the trace reader returning the newest sample.
+- **Implemented and verified locally.** Trace rows show the operation, Central timestamp, and abbreviated trace ID. The selected trace stays open across time range changes while its spans are available. When the selected trace falls outside the rolling sample, the dashboard fetches it by ID through the existing scoped span reader. When no matching span is available, the dashboard leaves the other rows selectable and reports that the selection is unavailable. The production build, archive tests, and disposable PostgreSQL browser scenario passed.
+- **Release pending.** Stage the dashboard for signed-in testing after release approval. Verify two repeated checkout requests open different trace IDs and a narrower time range handles an older selection. Use the current production dashboard revision as the rollback target after confirming traffic.
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

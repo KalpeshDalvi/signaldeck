@@ -100,7 +100,7 @@ export function ProjectObservability({ sources, view, params }: {
     </nav> : hasRange && <nav className="trace-timebar" aria-label="Telemetry time range">
       <span>Time range</span>
       {projectTraceRanges.map(([range, label]) => (
-        <Link key={range} href={viewHref(view, selection.selectedIds, { minutes: range, service })} prefetch={false}
+        <Link key={range} href={viewHref(view, selection.selectedIds, { minutes: range, service, trace: view === "traces" ? trace : undefined })} prefetch={false}
           aria-current={range === minutes ? "page" : undefined} className={range === minutes ? "active" : undefined}>{label}</Link>
       ))}
     </nav>}
@@ -115,7 +115,7 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace, ran
   view: ProjectView; sources: AlertSource[]; selectedIds: string[]; minutes: number; trace?: string;
   range?: { from: string; to: string }; queryContext: { at?: string; service?: string };
 }) {
-  const observations = await readProjectObservations(sources, view, minutes, range, range && view === "traces" ? trace : undefined);
+  const observations = await readProjectObservations(sources, view, minutes, range, view === "traces" ? trace : undefined);
   return <div className="project-observations">
     {observations.map(observation => {
       const source = observation.source;
@@ -156,6 +156,8 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace, ran
             {view === "traces" && observation.appSpans && (
               observation.appSpans.status === "available"
                 ? <TracePanel traces={buildTraceSummaries(observation.appSpans.records.filter(row => row.service_name === observation.source.target.service))}
+                    pinnedTrace={buildTraceSummaries((observation.appSpans.selectedRecords ?? [])
+                      .filter(row => row.service_name === observation.source.target.service))[0]}
                     minutes={minutes} selectedIds={selectedIds} traceId={trace} label={source.label} context={queryContext} />
                 : <p role="status">The application span feed is unavailable for this project.</p>
             )}
@@ -250,33 +252,41 @@ function LabObservationPanel({ observation, view, minutes, selectedIds, trace: t
     </div>;
   }
 
-  return <TracePanel traces={traces} minutes={minutes} selectedIds={selectedIds} traceId={traceId} label="Lab" context={{ at }} />;
+  return <TracePanel traces={traces} pinnedTrace={buildTraceSummaries(spans.selectedRecords ?? [])[0]}
+    minutes={minutes} selectedIds={selectedIds} traceId={traceId} label="Lab" context={{ at }} />;
 }
 
-function TracePanel({ traces, minutes, selectedIds, traceId, label, context }: {
-  traces: TraceSummary[]; minutes: number; selectedIds: string[]; traceId?: string; label: string;
+function TracePanel({ traces, pinnedTrace, minutes, selectedIds, traceId, label, context }: {
+  traces: TraceSummary[]; pinnedTrace?: TraceSummary; minutes: number; selectedIds: string[]; traceId?: string; label: string;
   context: { at?: string; service?: string };
 }) {
   const failures = traces.filter(trace => trace.errorCount > 0);
-  const selected = traces.find(trace => trace.traceId === traceId) ?? (!context.at || !traceId ? traces[0] : undefined);
-  if (!selected) return <p className="muted">{traceId && context.at
-    ? "The selected trace is unavailable in this incident window." : `No ${label} traces in this time window.`}</p>;
+  const recent = [...traces].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  const rows = pinnedTrace ? [pinnedTrace, ...recent] : recent;
+  const selected = traceId ? rows.find(trace => trace.traceId === traceId) : rows[0];
+  const unavailable = <p role="status" className="muted">The selected trace is unavailable for {label} in this time range.</p>;
+  if (!rows.length) return traceId ? unavailable : <p className="muted">No {label} traces in this time window.</p>;
   return <>
-    <CountMix inline title={`${label} trace outcomes`} description="Sampled traces in the selected window." entries={[
+    <CountMix inline title={`${label} trace outcomes`}
+      description={context.at && traceId ? "Selected trace in the incident window." : "Up to 50 of the most recent traces in this time range."} entries={[
       { label: "With errors", count: failures.length, tone: "danger" },
       { label: "Other traces", count: traces.length - failures.length, tone: "neutral" },
     ]} />
     <div className="trace-layout project-trace-layout">
       <div className="trace-list" aria-label={`Recent ${label} traces`}>
-        {traces.map(trace => <Link key={trace.traceId} href={viewHref("traces", selectedIds, { ...context, minutes, trace: trace.traceId })}
-          className={`trace-link ${trace.traceId === selected.traceId ? "selected" : ""}`}
-          aria-current={trace.traceId === selected.traceId ? "page" : undefined} prefetch={false}>
-          <div><strong>{trace.root?.service_name ?? `${label} trace`}</strong><p>{trace.spans.length} spans · {trace.errorCount} errors</p>
-            <small>{trace.traceId}</small></div>
+        {rows.map(trace => <Link key={trace.traceId} href={viewHref("traces", selectedIds, { ...context, minutes, trace: trace.traceId })}
+          className={`trace-link ${trace.traceId === selected?.traceId ? "selected" : ""}`}
+          aria-current={trace.traceId === selected?.traceId ? "page" : undefined} prefetch={false}>
+          <div>
+            <strong>{trace.root?.service_name ?? `${label} trace`}</strong>
+            <p>{trace.root?.message ?? "Distributed trace"}</p>
+            <p><time dateTime={trace.startedAt}>{formatCentralDateTime(trace.startedAt)}</time></p>
+            <small>{trace.spans.length} spans · {trace.errorCount} errors · {trace.traceId.slice(0, 10)}</small>
+          </div>
           <strong>{formatDuration(trace.durationMs)}</strong>
         </Link>)}
       </div>
-      <TraceWaterfall trace={selected} />
+      {selected ? <TraceWaterfall trace={selected} /> : unavailable}
     </div>
   </>;
 }
