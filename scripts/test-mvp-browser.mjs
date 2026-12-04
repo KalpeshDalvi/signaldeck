@@ -660,6 +660,45 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
       assert.equal(await labSection.count(), 0);
 
+      const olderTrace = randomBytes(16).toString("hex");
+      await db.query(`
+        INSERT INTO public.telemetry_events
+          (workspace_id, signal_type, service_name, environment, message, trace_id, span_id,
+           duration_ms, status_code, attributes, observed_at)
+        SELECT 'default', 'trace', 'trace-picker-fixture', 'lab', 'POST',
+          CASE WHEN i = 0 THEN $1 ELSE md5($1 || i::text) END, left(md5(i::text), 16),
+          17, 200, '{"http.request.method":"POST","otel.span.kind":2}',
+          CASE WHEN i = 0 THEN now() - interval '30 minutes' ELSE now() - i * interval '2 seconds' END
+        FROM generate_series(0, 51) AS i
+      `, [olderTrace]);
+      await page.goto(production.origin + "/traces?project=lab&minutes=60");
+      const labTraceLinks = labSection.locator(".trace-link");
+      const waterfall = labSection.locator(".project-trace-layout article");
+      await labTraceLinks.first().waitFor();
+      assert.equal(await labTraceLinks.count(), 50);
+      const firstTraceHref = await labTraceLinks.first().getAttribute("href");
+      const secondTraceHref = await labTraceLinks.nth(1).getAttribute("href");
+      const firstTraceId = new URL(firstTraceHref, production.origin).searchParams.get("trace");
+      const secondTraceId = new URL(secondTraceHref, production.origin).searchParams.get("trace");
+      assert.notEqual(firstTraceId, secondTraceId);
+      await waterfall.getByText(firstTraceId, { exact: true }).waitFor();
+      await labTraceLinks.nth(1).getByText("POST · HTTP 200", { exact: true }).waitFor();
+      assert.equal(await labTraceLinks.nth(1).locator("time").count(), 1);
+      await labTraceLinks.nth(1).click();
+      await waterfall.getByText(secondTraceId, { exact: true }).waitFor();
+      assert.equal(await waterfall.getByText(firstTraceId, { exact: true }).count(), 0);
+      await page.goto(production.origin + "/traces?project=lab&minutes=60&trace=" + olderTrace);
+      await waterfall.getByText(olderTrace, { exact: true }).waitFor();
+      assert.equal(await labTraceLinks.count(), 51);
+      assert.equal(await labTraceLinks.first().getAttribute("aria-current"), "page");
+      await page.getByRole("link", { name: "15 min", exact: true }).click();
+      await labSection.getByText("The selected trace is unavailable for Lab in this time range.").waitFor();
+      assert.equal(await waterfall.count(), 0);
+      assert.equal(await labTraceLinks.count(), 50);
+      await page.getByRole("link", { name: "1 hour", exact: true }).click();
+      await waterfall.getByText(olderTrace, { exact: true }).waitFor();
+      await db.query("DELETE FROM public.telemetry_events WHERE workspace_id = 'default' AND service_name = 'trace-picker-fixture'");
+
       failProjectSpans = true;
       await page.goto(production.origin + "/traces");
       await labSection.getByText("The Lab span feed is unavailable.").waitFor();
