@@ -382,6 +382,12 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 - **Implemented.** The dedicated receiver uses a separate Cloud Run service and evidence credential, with a fixed workspace and a single cluster, namespace, service and environment. It reuses the collector's normalized observations and the replay handling from PR #37. It gives Correlation access to stored network records through the existing reader. The disposable PostgreSQL test passed with an insert-only user, concurrent delivery, and atomic rejection of a batch containing evidence from another cluster or namespace. [Receiver configuration and acceptance procedure](product-architecture-and-release.md#dedicated-network-evidence-receiver)
 - **Live trial pending.** Select an approved instrumented workload and an isolated destination with firewall logging. Deploy and verify the private receiver under explicit approval. The current collector supports a single read-only collection and recurring execution still needs a configured producer. Measure live log arrival before choosing retry settings.
 
+### Isolated GKE firewall observation · December 8, 2026 Central
+
+- One live Pod connection timed out at 9:56:14 AM CST. Destination-side firewall entry `h8kfkbemd2f5` matched the exact TCP tuple. The Pod, VM, and dedicated rule were removed after capture.
+- Replay through the dedicated receiver and disposable PostgreSQL stored one probe record and one firewall decision across concurrent submissions. The application trace produced a saved investigation. Correlation identified the firewall denial from the stored records. The trial exercised a single deny and did not include a node-source control.
+- The Cloud Run image from `9ab1d18` built successfully. The live receiver write and signed-in dashboard check are pending approval for an insert-only Cloud SQL login and temporary import access. The restricted packet and prepared SQL are under `/private/tmp/signaldeck-gke-trial.PfNSEd`. [Trial record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7522681951)
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**
