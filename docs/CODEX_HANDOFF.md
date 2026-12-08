@@ -376,13 +376,13 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 - **Implemented and verified locally.** Trace rows show the operation, Central timestamp, and abbreviated trace ID. The selected trace stays open across time range changes while its spans are available. When the selected trace falls outside the rolling sample, the dashboard fetches it by ID through the existing scoped span reader. When no matching span is available, the dashboard leaves the other rows selectable and reports that the selection is unavailable. The production build, archive tests, and disposable PostgreSQL browser scenario passed.
 - **Deployed and runtime-verified December 8 Central.** Dashboard revision `signaldeck-production-trace-selection-v1`, built from `c8c2631`, serves 100% of production traffic. Signed-in checks on the zero-traffic candidate and canonical dashboard verified distinct trace IDs, Central timestamps, exact-ID lookup outside the latest 50, and the unavailable state when narrowing the range. IAP remains active. The temporary candidate tag was removed. Roll back by routing production traffic to `signaldeck-production-flow-audit-v1`. [Rollout record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7521620224)
 
-## 6. Acceptance criteria and work after the immediate blocker
-
 ### Scoped GKE evidence receiver candidate · December 8, 2026 Central
 
 - **Verified live, read-only.** The Autopilot lab is running, and the existing collector returned two EgressNATPolicy records. The live OTLP ingest revision has public Cloud Run invocation with its application key and has no network evidence credential configured. The project inventory returned no destination VM or firewall rule with logging enabled.
 - **Implemented.** The dedicated receiver uses a separate Cloud Run service and evidence credential, with a fixed workspace and a single cluster, namespace, service and environment. It reuses the collector's normalized observations and the replay handling from PR #37. It gives Correlation access to stored network records through the existing reader. The disposable PostgreSQL test passed with an insert-only user, concurrent delivery, and atomic rejection of a batch containing evidence from another cluster or namespace. [Receiver configuration and acceptance procedure](product-architecture-and-release.md#dedicated-network-evidence-receiver)
 - **Live trial pending.** Select an approved instrumented workload and an isolated destination with firewall logging. Deploy and verify the private receiver under explicit approval. The current collector supports a single read-only collection and recurring execution still needs a configured producer. Measure live log arrival before choosing retry settings.
+
+## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**
 - A newly ingested, authentic failed lab span creates a persistent investigation and at least one immutable evidence record.
