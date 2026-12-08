@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { rawGkeEgressFixture } from "../../scripts/fixtures/gke-egress.mjs";
+import { buildEgressEvidence } from "../../scripts/gke-egress-evidence.mjs";
 
 const dbUrl = process.env.TEST_DATABASE_URL;
 const password = "ci-runtime-password";
@@ -79,7 +81,10 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
     await admin.query(`
       CREATE ROLE signaldeck_test_ingest LOGIN PASSWORD '${password}';
       CREATE ROLE signaldeck_test_reader LOGIN PASSWORD '${password}';
+      CREATE ROLE signaldeck_test_network_writer LOGIN PASSWORD '${password}';
       GRANT USAGE ON SCHEMA public TO signaldeck_test_ingest, signaldeck_test_reader;
+      GRANT USAGE ON SCHEMA public TO signaldeck_test_network_writer;
+      GRANT INSERT ON public.telemetry_events TO signaldeck_test_network_writer;
       GRANT INSERT ON public.telemetry_events, public.investigation_evidence TO signaldeck_test_ingest;
       GRANT SELECT, INSERT, UPDATE ON public.investigations TO signaldeck_test_ingest;
       GRANT SELECT ON public.investigations, public.investigation_evidence TO signaldeck_test_reader;
@@ -94,7 +99,7 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
     };
     const ingest = await startService(t, "cloud-run-ingest/server.js", 18079, {
       ...env, PGUSER: "signaldeck_test_ingest", SIGNALDECK_INGESTION_KEY: key,
-      SIGNALDECK_ARCHIVE_ENABLED: "true",
+      SIGNALDECK_ARCHIVE_ENABLED: "true", SIGNALDECK_NETWORK_EVIDENCE_KEY: "ci-network-key",
     });
     const ready = await fetch(`${ingest.origin}/ready`);
     assert.equal(ready.status, 200);
@@ -108,6 +113,67 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
       assert.deepEqual(await response.json(), { backend: "postgresql", accepted: 1 });
     };
     const observedAt = new Date();
+    const networkLog = (name, reference, observed) => ({
+      timeUnixNano: (BigInt(observed) * 1_000_000n).toString(),
+      body: { stringValue: "Network fixture" },
+      attributes: [
+        { key: "event.name", value: { stringValue: name } },
+        { key: "signaldeck.network.source_ref", value: { stringValue: reference } },
+      ],
+    });
+    const sendNetwork = record => fetch(`${ingest.origin}/v1/network-evidence`, {
+      method: "POST", headers: { Authorization: "Bearer ci-network-key", "Content-Type": "application/json" },
+      body: JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: [record] }] }] }),
+    });
+    const flow = networkLog("signaldeck.network.firewall_decision", "gcp:fixture-flow", observedAt.valueOf());
+    const results = await Promise.all([sendNetwork(flow), sendNetwork(flow)]);
+    assert.deepEqual(results.map(result => result.status), [202, 202], ingest.errors());
+    const prior = networkLog("signaldeck.gke.snat_snapshot", "k8s:fixture-policy:1", observedAt.valueOf());
+    const later = networkLog("signaldeck.gke.snat_snapshot", "k8s:fixture-policy:1", observedAt.valueOf() + 500);
+    assert.equal((await sendNetwork(prior)).status, 202);
+    assert.equal((await sendNetwork(later)).status, 202);
+    const { rows: sourceCounts } = await admin.query(`
+      SELECT attributes->>'signaldeck.network.source_ref' AS source, count(*)::int AS count
+      FROM public.telemetry_events
+      WHERE attributes->>'signaldeck.network.source_ref' IN ('gcp:fixture-flow','k8s:fixture-policy:1')
+      GROUP BY source ORDER BY source
+    `);
+    assert.deepEqual(sourceCounts, [{ source: "gcp:fixture-flow", count: 1 }, { source: "k8s:fixture-policy:1", count: 2 }]);
+
+    const fixture = rawGkeEgressFixture();
+    const { cluster, namespace, service, environment } = fixture.attempts.failed;
+    const evidenceReceiver = await startService(t, "cloud-run-ingest/server.js", 18084, {
+      ...env, PGUSER: "signaldeck_test_network_writer", SIGNALDECK_INGESTION_KEY: "",
+      SIGNALDECK_ARCHIVE_ENABLED: "false", SIGNALDECK_NETWORK_EVIDENCE_KEY: "ci-scoped-network-key",
+      SIGNALDECK_NETWORK_EVIDENCE_SCOPE: JSON.stringify({ cluster, namespace, service, environment }),
+    });
+    const postEvidence = (payload, credential = "ci-scoped-network-key", path = "/v1/network-evidence") =>
+      fetch(evidenceReceiver.origin + path, {
+        method: "POST", headers: { Authorization: "Bearer " + credential, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    const { status, payload } = buildEgressEvidence(fixture.attempts, fixture.entries, fixture.snapshot);
+    assert.equal(status, "policy_observed");
+    assert.equal((await postEvidence(payload, key)).status, 401);
+    assert.equal((await postEvidence(payload, "ci-scoped-network-key", "/v1/logs")).status, 404);
+    for (const scopeKey of ["k8s.cluster.uid", "k8s.namespace.name"]) {
+      const outOfScope = structuredClone(payload);
+      outOfScope.resourceLogs[0].scopeLogs[0].logRecords.at(-1).attributes
+        .find(attribute => attribute.key === scopeKey).value.stringValue = "other";
+      assert.equal((await postEvidence(outOfScope)).status, 403);
+    }
+    const findScopedRecords = () => admin.query(`
+      SELECT workspace_id, service_name, attributes->>'signaldeck.network.verified_origin' AS origin
+      FROM public.telemetry_events WHERE attributes->>'k8s.cluster.uid' = $1 ORDER BY origin
+    `, [cluster]);
+    assert.equal((await findScopedRecords()).rowCount, 0, "A mixed-scope batch must be rejected in full");
+    const scopedResponses = await Promise.all([postEvidence(payload), postEvidence(payload)]);
+    assert.deepEqual(scopedResponses.map(response => response.status), [202, 202], evidenceReceiver.errors());
+    const { rows: evidenceRows } = await findScopedRecords();
+    assert.deepEqual(evidenceRows.map(row => row.origin),
+      ["gcp_firewall_log", "gcp_firewall_log", "gke_policy_read", "instrumented_probe", "instrumented_probe"]);
+    assert.ok(evidenceRows.every(row => row.workspace_id === "default" && row.service_name === service));
+
     const failure = traceFixture(500, "checkout", observedAt);
     await postTrace(failure);
     await postTrace(failure);

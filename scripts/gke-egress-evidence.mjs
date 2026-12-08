@@ -81,7 +81,7 @@ function record(name, reference, message, at, attempt, attributes = {}, linked =
     body: { stringValue: message },
     attributes: Object.entries({
       "event.name": name, "signaldeck.network.source_ref": reference, "k8s.cluster.uid": attempt.cluster,
-      "k8s.node.name": attempt.node, ...attributes,
+      "k8s.namespace.name": attempt.namespace, "k8s.node.name": attempt.node, ...attributes,
     }).map(attribute),
   };
 }
@@ -133,7 +133,7 @@ export function buildEgressEvidence(input, entries, snapshot) {
   if (!cidr) return { status: "unverified_firewall_source_range", payload: null };
 
   const logs = [
-    ...connectionRecords(failed, denied, "DENY", receiver, cidr),
+    ...connectionRecords(failed, denied, "DENY", receiver),
     ...connectionRecords(control, allowed, "ALLOW", receiver, cidr),
   ];
 

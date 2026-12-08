@@ -109,6 +109,21 @@ The Correlation page evaluates an application dependency span, paired destinatio
 
 The collection command supports destination-side GCP VPC firewall connection logs for TCP/IPv4. It requires instrumented tuples that can be matched exactly. Without a control, a unique destination ingress deny for the failed tuple produces a firewall-only finding. If a control is supplied, both tuples and their complementary verdicts must match. If source ports are translated, the required provider records are missing, or their decisions are ambiguous, the collection cannot establish that match. A policy observed after the failure cannot establish incident-time configuration. [VPC firewall record format](https://docs.cloud.google.com/vpc/docs/vpc-log-format)
 
+### Dedicated network evidence receiver
+
+Deploy a separate Cloud Run service from the ingest image for the approved GKE workload. Require Cloud Run authentication and grant invocation to the scoped producer identity. Keep the generic OTLP service on its existing configuration.
+
+| Setting | Value |
+| --- | --- |
+| `SIGNALDECK_WORKSPACE_ID` | Existing workspace that receives the workload's application traces |
+| `SIGNALDECK_NETWORK_EVIDENCE_SCOPE` | JSON object with the cluster UID, Kubernetes namespace, application service name, and environment as `cluster`, `namespace`, `service`, and `environment` |
+| `SIGNALDECK_NETWORK_EVIDENCE_KEY` | Dedicated Secret Manager reference for the producer and receiver |
+| Database connection | Dedicated role with schema usage and insert on `public.telemetry_events` |
+
+Leave the generic OTLP key and project trace mode unset, and keep archive writes disabled on this receiver. The producer sends its Cloud Run identity token in `X-Serverless-Authorization` and the evidence key in `Authorization`. The application accepts writes only to `/v1/network-evidence` and rejects an entire batch if any record is outside its configured scope. Provider IDs and timestamps survive retries. The scoped receiver stores raw network evidence for Correlation under the workspace retention policy. [Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
+
+Before recurring collection, verify that anonymous requests and the regular OTLP key fail, that the approved producer can reach the receiver, and that replay of the same live observation preserves a single record and its original source ID. Confirm the ordinary OTLP service still receives application traces and the workspace can correlate the exact span and firewall decision. Start with one approved isolated destination and a manually invoked collection. Record the measured firewall log delay before choosing the recurring interval and retry window. To roll back, stop the producer and remove its invocation and secret access from the dedicated receiver.
+
 ### Live lab acceptance
 
 The read-only snapshot works against the configured Autopilot lab. Real acceptance requires an approved destination that is isolated from application workloads, an explicit logged ingress deny and an allow limited to the approved node source range. Confirm the dedicated evidence ingestion identity and workspace before the drill. Use only a dedicated test Pod and destination IP and port. Capture the effective GKE policy first, run one instrumented Pod request, and compare its exact TCP tuple with the destination firewall log. Verify that Correlation cites the failed span and the provider's original denial ID. A second, authorized control must use the same Pod and destination with the observed node source to establish the masquerading mechanism and validate recovery. If either comparison or the pre-failure policy is missing, record the limited finding. Any shared policy, firewall, role, endpoint, or deployment change requires explicit approval and a recorded rollback.
