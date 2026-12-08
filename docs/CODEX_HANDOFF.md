@@ -390,6 +390,12 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 
 ## 6. Acceptance criteria and work after the immediate blocker
 
+### Shared VPC evidence candidate
+
+- **Implemented.** The collector resolves the registered GKE cluster and destination VM through their service projects and queries the firewall log in the discovered VPC host project. The evidence matcher checks the log origin, VPC and subnet, destination VM, and timed TCP tuple. The RCA displays the three project identities for a Shared VPC finding.
+- **Verified locally.** The three-project replay covers a deny and control, denied host log access, and identical tuples from the wrong VPC. The PostgreSQL browser drill verified the project path and the original host-project evidence link. A read-only query still matched the previous real standalone Lab firewall record.
+- **Live Shared VPC trial pending.** The current lab is a standalone project. Validate one GKE primary-network connection to a VM in an approved Shared VPC and confirm restricted read access across both service projects and the host. [Shared VPC collection procedure](product-architecture-and-release.md#shared-vpc-collection)
+
 **M3 durable archive acceptance:**
 - A newly ingested, authentic failed lab span creates a persistent investigation and at least one immutable evidence record.
 - Source ID, original event timestamp, source type, observation/capture timestamps and reasoned limitation are visible.

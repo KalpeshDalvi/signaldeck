@@ -9,7 +9,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 import { chromium } from "playwright";
-import { gkeEgressFixture, rawGkeEgressFixture } from "./fixtures/gke-egress.mjs";
+import { gkeEgressFixture, sharedVpcEgressFixture } from "./fixtures/gke-egress.mjs";
 import { buildEgressEvidence } from "./gke-egress-evidence.mjs";
 import { normalizeCloudRunFailure, persistCloudRunFailures } from "../cloud-run-investigator/cloud-run-capture.js";
 import { endpointTarget, observeEndpoint, persistEndpointObservation } from "../cloud-run-investigator/endpoint-probe.js";
@@ -1143,7 +1143,8 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.ok(displayed.includes("Source ID: " + policy[0].id));
       // In Autopilot the cause can be a NoSNAT destination policy even with the managed agent present.
       await db.query("DELETE FROM public.telemetry_events WHERE workspace_id='default'");
-      const autopilot = rawGkeEgressFixture();
+      const autopilot = sharedVpcEgressFixture();
+      autopilot.attempts.receiver.vpc = autopilot.vpc;
       await postTrace({ body: autopilot.traces, count: 4 });
       const { control, ...passiveAttempts } = autopilot.attempts;
       const denial = buildEgressEvidence(passiveAttempts, autopilot.entries, autopilot.snapshot);
@@ -1152,9 +1153,13 @@ test("disposable browser completes a linked incident and retains its resolution 
       await sendObservations(denialLogs);
       await page.reload();
       await panel.getByText("Node-source connectivity and application recovery are unverified.").waitFor();
+      await panel.getByText("Shared VPC path", { exact: true }).waitFor();
+      await panel.getByText("fixture-workload", { exact: true }).waitFor();
+      await panel.getByText("fixture-network-host/shared-services", { exact: true }).waitFor();
+      await panel.getByText("fixture-data", { exact: true }).waitFor();
       await panel.getByText("Open technical RCA", { exact: true }).click();
       await panel.getByText("Firewall denial confirmed", { exact: true }).waitFor();
-      await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
+      await panel.getByText("Original record: gcp-firewall:fixture-network-host:fixture-firewall-deny", { exact: true }).waitFor();
       assert.equal(await panel.getByRole("figure", { name: "Traffic diagram" }).count(), 0);
       // A late control can corroborate the already stored passive denial.
 
@@ -1178,7 +1183,7 @@ test("disposable browser completes a linked incident and retains its resolution 
       await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
       await panel.getByText(/GKE Autopilot NoSNAT policy preserved the Pod source for this destination/).first().waitFor();
       await panel.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
-      await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
+      await panel.getByText("Original record: gcp-firewall:fixture-network-host:fixture-firewall-deny", { exact: true }).waitFor();
       await panel.getByText("198.51.100.23/32", { exact: true }).waitFor();
       await panel.getByRole("link", { name: "GKE configuration record", exact: true }).click();
       const targeted = panel.locator(".rca-source-list li:target");

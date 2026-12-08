@@ -8,6 +8,7 @@ const traceId = value => typeof value === "string" && /^[a-f0-9]{32}$/.test(valu
 const spanId = value => typeof value === "string" && /^[a-f0-9]{16}$/.test(value) && !/^0+$/.test(value);
 const validTime = value => typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value)
   && Number.isFinite(Date.parse(value));
+export const validGcpName = value => typeof value === "string" && /^[a-z][a-z0-9-]{0,62}$/.test(value);
 
 function cidrContains(cidr, ip) {
   if (typeof cidr !== "string" || !isIPv4(ip)) return null;
@@ -19,9 +20,13 @@ function cidrContains(cidr, ip) {
 }
 
 export function validateAttempts(input) {
-  const { failed, control, receiver } = input ?? {};
-  for (const fields of [receiver?.project, receiver?.instance, receiver?.zone]) {
-    if (typeof fields !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(fields)) throw new Error("Invalid destination firewall scope");
+  const { failed, control, receiver, workload } = input ?? {};
+  if (![receiver?.project, receiver?.instance, receiver?.zone].every(validGcpName) ||
+      (receiver.vpc !== undefined && ![receiver.vpc?.project, receiver.vpc?.name, receiver.vpc?.subnet].every(validGcpName))) {
+    throw new Error("Invalid destination firewall scope");
+  }
+  if (workload !== undefined && ![workload?.project, workload?.location, workload?.cluster].every(validGcpName)) {
+    throw new Error("Invalid workload project, location, or cluster");
   }
   const identity = ["cluster", "node", "podUid", "namespace", "service", "environment"];
   for (const attempt of control === undefined ? [failed] : [failed, control]) {
@@ -33,13 +38,17 @@ export function validateAttempts(input) {
     }
   }
   if (failed.result !== "timeout") throw new Error("Invalid failed TCP observation");
-  if (control === undefined) return { failed, control, receiver };
+  if (control === undefined) return { failed, control, receiver, workload };
 
   const elapsed = Date.parse(control.at) - Date.parse(failed.at);
   if (![...identity, "podIp", "nodeIp", "destIp", "destPort"].every(key => failed[key] === control[key]) ||
       failed.traceId === control.traceId || control.result !== "connected" ||
       elapsed <= 0 || elapsed > POLICY_MS) throw new Error("TCP observations do not describe a comparable failed attempt and control");
-  return { failed, control, receiver };
+  return { failed, control, receiver, workload };
+}
+
+export function firewallLogName(receiver) {
+  return `projects/${receiver.vpc?.project ?? receiver.project}/logs/compute.googleapis.com%2Ffirewall`;
 }
 
 function matchesLog(entry, receiver, attempt, wireIp) {
@@ -47,11 +56,13 @@ function matchesLog(entry, receiver, attempt, wireIp) {
   const connection = payload?.connection;
   const instance = payload?.instance;
   const rule = payload?.rule_details;
-  return entry?.logName === `projects/${receiver.project}/logs/compute.googleapis.com%2Ffirewall` &&
+  return entry?.logName === firewallLogName(receiver) &&
     token(entry.insertId) && validTime(entry.timestamp) && Math.abs(Date.parse(entry.timestamp) - Date.parse(attempt.at)) <= FLOW_MS &&
     instance?.project_id === receiver.project && instance?.zone === receiver.zone &&
     (instance?.vm_name ?? instance?.instance_name) === receiver.instance &&
     (instance?.instance_name === undefined || instance.instance_name === receiver.instance) &&
+    (!receiver.vpc || (payload.vpc?.project_id === receiver.vpc.project &&
+      payload.vpc.vpc_name === receiver.vpc.name && payload.vpc.subnetwork_name === receiver.vpc.subnet)) &&
     String(rule?.direction ?? "").toUpperCase() === "INGRESS" &&
     connection?.protocol === 6 && connection.src_ip === wireIp && connection.src_port === attempt.sourcePort &&
     connection.dest_ip === attempt.destIp && connection.dest_port === attempt.destPort;
@@ -93,11 +104,21 @@ function networkPayload(attempt, logs) {
   }] };
 }
 
-function connectionRecords(attempt, entry, verdict, receiver, cidr) {
+function connectionRecords(attempt, entry, verdict, receiver, workload, cidr) {
   const connection = entry.jsonPayload.connection;
+  const hostProject = receiver.vpc?.project ?? receiver.project;
+  const sharedVpc = workload && receiver.vpc && (workload.project !== hostProject || receiver.project !== hostProject)
+    ? {
+        "gcp.gke.workload_project": workload.project,
+        "gcp.network.host_project": hostProject,
+        "gcp.network.name": receiver.vpc.name,
+        "gcp.network.destination_project": receiver.project,
+      }
+    : {};
   const flow = {
     "network.transport": "tcp", "source.address": connection.src_ip, "source.port": connection.src_port,
     "destination.address": attempt.destIp, "destination.port": attempt.destPort,
+    ...sharedVpc,
   };
   return [
     record("signaldeck.network.egress_probe", `otlp:${attempt.traceId}:${attempt.spanId}`,
@@ -105,7 +126,7 @@ function connectionRecords(attempt, entry, verdict, receiver, cidr) {
         ...flow, "k8s.pod.uid": attempt.podUid, "k8s.pod.ip": attempt.podIp, "k8s.node.ip": attempt.nodeIp,
         "network.probe.result": attempt.result,
       }, true),
-    record("signaldeck.network.firewall_decision", `gcp-firewall:${receiver.project}:${entry.insertId}`,
+    record("signaldeck.network.firewall_decision", `gcp-firewall:${hostProject}:${entry.insertId}`,
       "Destination ingress firewall decision", entry.timestamp, attempt, {
         ...flow, "network.firewall.verdict": verdict, "gcp.firewall.rule": entry.jsonPayload.rule_details.reference,
         ...(cidr ? { "network.firewall.allowed_source_cidr": cidr } : {}),
@@ -115,11 +136,12 @@ function connectionRecords(attempt, entry, verdict, receiver, cidr) {
 
 /** Transform exact destination-side firewall records and a pre-failure API snapshot into OTLP observations. */
 export function buildEgressEvidence(input, entries, snapshot) {
-  const { failed, control, receiver } = validateAttempts(input);
+  const { failed, control, receiver, workload } = validateAttempts(input);
+  if (workload && !receiver.vpc) throw new Error("Workload evidence requires a resolved destination VPC");
   if (!Array.isArray(entries) || entries.length > 200) throw new Error("Firewall evidence result is incomplete or out of bounds");
   const denied = decision(entries, receiver, failed, failed.podIp, "DENY");
   if (!control) return denied
-    ? { status: "firewall_denied", payload: networkPayload(failed, connectionRecords(failed, denied, "DENY", receiver)) }
+    ? { status: "firewall_denied", payload: networkPayload(failed, connectionRecords(failed, denied, "DENY", receiver, workload)) }
     : { status: "missing_firewall_deny", payload: null };
   const allowed = decision(entries, receiver, control, control.nodeIp, "ALLOW");
   if (!denied || !allowed) return { status: "missing_firewall_pair", payload: null };
@@ -133,8 +155,8 @@ export function buildEgressEvidence(input, entries, snapshot) {
   if (!cidr) return { status: "unverified_firewall_source_range", payload: null };
 
   const logs = [
-    ...connectionRecords(failed, denied, "DENY", receiver),
-    ...connectionRecords(control, allowed, "ALLOW", receiver, cidr),
+    ...connectionRecords(failed, denied, "DENY", receiver, workload),
+    ...connectionRecords(control, allowed, "ALLOW", receiver, workload, cidr),
   ];
 
   const age = validTime(snapshot?.capturedAt) ? Date.parse(failed.at) - Date.parse(snapshot.capturedAt) : -1;
