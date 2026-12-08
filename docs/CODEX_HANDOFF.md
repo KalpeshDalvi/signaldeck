@@ -378,6 +378,12 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 
 ## 6. Acceptance criteria and work after the immediate blocker
 
+### Scoped GKE evidence receiver candidate · December 8, 2026 Central
+
+- **Verified live, read-only.** The Autopilot lab is running, and the existing collector returned two EgressNATPolicy records. The live OTLP ingest revision has public Cloud Run invocation with its application key and has no network evidence credential configured. The project inventory returned no destination VM or firewall rule with logging enabled.
+- **Implemented.** The dedicated receiver uses a separate Cloud Run service and evidence credential, with a fixed workspace and a single cluster, namespace, service and environment. It reuses the collector's normalized observations and the replay handling from PR #37. It gives Correlation access to stored network records through the existing reader. The disposable PostgreSQL test passed with an insert-only user, concurrent delivery, and atomic rejection of a batch containing evidence from another cluster or namespace. [Receiver configuration and acceptance procedure](product-architecture-and-release.md#dedicated-network-evidence-receiver)
+- **Live trial pending.** Select an approved instrumented workload and an isolated destination with firewall logging. Deploy and verify the private receiver under explicit approval. The current collector supports a single read-only collection and recurring execution still needs a configured producer. Measure live log arrival before choosing retry settings.
+
 **M3 durable archive acceptance:**
 - A newly ingested, authentic failed lab span creates a persistent investigation and at least one immutable evidence record.
 - Source ID, original event timestamp, source type, observation/capture timestamps and reasoned limitation are visible.

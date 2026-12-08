@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { rawGkeEgressFixture } from "../../scripts/fixtures/gke-egress.mjs";
+import { buildEgressEvidence } from "../../scripts/gke-egress-evidence.mjs";
 
 const dbUrl = process.env.TEST_DATABASE_URL;
 const password = "ci-runtime-password";
@@ -79,7 +81,10 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
     await admin.query(`
       CREATE ROLE signaldeck_test_ingest LOGIN PASSWORD '${password}';
       CREATE ROLE signaldeck_test_reader LOGIN PASSWORD '${password}';
+      CREATE ROLE signaldeck_test_network_writer LOGIN PASSWORD '${password}';
       GRANT USAGE ON SCHEMA public TO signaldeck_test_ingest, signaldeck_test_reader;
+      GRANT USAGE ON SCHEMA public TO signaldeck_test_network_writer;
+      GRANT INSERT ON public.telemetry_events TO signaldeck_test_network_writer;
       GRANT INSERT ON public.telemetry_events, public.investigation_evidence TO signaldeck_test_ingest;
       GRANT SELECT, INSERT, UPDATE ON public.investigations TO signaldeck_test_ingest;
       GRANT SELECT ON public.investigations, public.investigation_evidence TO signaldeck_test_reader;
@@ -134,6 +139,40 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
       GROUP BY source ORDER BY source
     `);
     assert.deepEqual(sourceCounts, [{ source: "gcp:fixture-flow", count: 1 }, { source: "k8s:fixture-policy:1", count: 2 }]);
+
+    const fixture = rawGkeEgressFixture();
+    const { cluster, namespace, service, environment } = fixture.attempts.failed;
+    const evidenceReceiver = await startService(t, "cloud-run-ingest/server.js", 18084, {
+      ...env, PGUSER: "signaldeck_test_network_writer", SIGNALDECK_INGESTION_KEY: "",
+      SIGNALDECK_ARCHIVE_ENABLED: "false", SIGNALDECK_NETWORK_EVIDENCE_KEY: "ci-scoped-network-key",
+      SIGNALDECK_NETWORK_EVIDENCE_SCOPE: JSON.stringify({ cluster, namespace, service, environment }),
+    });
+    const postEvidence = (payload, credential = "ci-scoped-network-key", path = "/v1/network-evidence") =>
+      fetch(evidenceReceiver.origin + path, {
+        method: "POST", headers: { Authorization: "Bearer " + credential, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    const { status, payload } = buildEgressEvidence(fixture.attempts, fixture.entries, fixture.snapshot);
+    assert.equal(status, "policy_observed");
+    assert.equal((await postEvidence(payload, key)).status, 401);
+    assert.equal((await postEvidence(payload, "ci-scoped-network-key", "/v1/logs")).status, 404);
+    for (const scopeKey of ["k8s.cluster.uid", "k8s.namespace.name"]) {
+      const outOfScope = structuredClone(payload);
+      outOfScope.resourceLogs[0].scopeLogs[0].logRecords.at(-1).attributes
+        .find(attribute => attribute.key === scopeKey).value.stringValue = "other";
+      assert.equal((await postEvidence(outOfScope)).status, 403);
+    }
+    const findScopedRecords = () => admin.query(`
+      SELECT workspace_id, service_name, attributes->>'signaldeck.network.verified_origin' AS origin
+      FROM public.telemetry_events WHERE attributes->>'k8s.cluster.uid' = $1 ORDER BY origin
+    `, [cluster]);
+    assert.equal((await findScopedRecords()).rowCount, 0, "A mixed-scope batch must be rejected in full");
+    const scopedResponses = await Promise.all([postEvidence(payload), postEvidence(payload)]);
+    assert.deepEqual(scopedResponses.map(response => response.status), [202, 202], evidenceReceiver.errors());
+    const { rows: evidenceRows } = await findScopedRecords();
+    assert.deepEqual(evidenceRows.map(row => row.origin),
+      ["gcp_firewall_log", "gcp_firewall_log", "gke_policy_read", "instrumented_probe", "instrumented_probe"]);
+    assert.ok(evidenceRows.every(row => row.workspace_id === "default" && row.service_name === service));
 
     const failure = traceFixture(500, "checkout", observedAt);
     await postTrace(failure);

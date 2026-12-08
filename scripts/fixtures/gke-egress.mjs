@@ -3,7 +3,11 @@ import { randomBytes } from "node:crypto";
 const source = "10.52.4.17";
 const node = "10.10.0.14";
 const destination = "198.51.100.23";
-const scope = { "k8s.cluster.uid": "fixture-cluster", "k8s.node.name": "fixture-node" };
+const scope = {
+  "k8s.cluster.uid": "fixture-cluster",
+  "k8s.namespace.name": "fixture-namespace",
+  "k8s.node.name": "fixture-node",
+};
 const endpoint = { "network.transport": "tcp", "destination.address": destination, "destination.port": 443 };
 const attribute = (key, value) => ({
   key, value: typeof value === "number" ? { intValue: String(value) }
@@ -85,7 +89,7 @@ export function rawGkeEgressFixture() {
     return {
       traceId: probe.traceId, spanId: probe.spanId, at: toIso(probe.timeUnixNano),
       cluster: value("k8s.cluster.uid"), node: value("k8s.node.name"), podUid: value("k8s.pod.uid"),
-      namespace: "fixture-namespace", service: "checkout", environment: "lab",
+      namespace: value("k8s.namespace.name"), service: "checkout", environment: "lab",
       podIp: value("k8s.pod.ip"), nodeIp: value("k8s.node.ip"),
       sourcePort: Number(value("source.port")), destIp: value("destination.address"),
       destPort: Number(value("destination.port")), result: value("network.probe.result"),

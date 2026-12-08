@@ -228,7 +228,15 @@ test("disposable browser completes a linked incident and retains its resolution 
     const ingest = await start(t, {
       file: "cloud-run-ingest/server.js", port: 18799, endpoint: "/healthz",
       env: { ...databaseEnv, PGUSER: "mvp_browser_ingest", PGPASSWORD: ingestPassword,
-        SIGNALDECK_INGESTION_KEY: ingestKey, SIGNALDECK_NETWORK_EVIDENCE_KEY: networkKey, SIGNALDECK_ARCHIVE_ENABLED: "true" },
+        SIGNALDECK_INGESTION_KEY: ingestKey, SIGNALDECK_ARCHIVE_ENABLED: "true" },
+    });
+    const networkReceiver = await start(t, {
+      file: "cloud-run-ingest/server.js", port: 18805, endpoint: "/ready",
+      env: { ...databaseEnv, PGUSER: "mvp_browser_ingest", PGPASSWORD: ingestPassword,
+        SIGNALDECK_NETWORK_EVIDENCE_KEY: networkKey,
+        SIGNALDECK_NETWORK_EVIDENCE_SCOPE: JSON.stringify({
+          cluster: "fixture-cluster", namespace: "fixture-namespace", service: "checkout", environment: "lab",
+        }) },
     });
     const reader = await start(t, {
       file: "cloud-run-read-api/server.js", port: 18800, endpoint: "/healthz",
@@ -1059,7 +1067,8 @@ test("disposable browser completes a linked incident and retains its resolution 
       const [snapshot, deniedProbe, deny, acceptedProbe, allow] = egress.logs.resourceLogs[0].scopeLogs[0].logRecords;
       async function sendObservations(observations, path = "/v1/network-evidence", key = networkKey, status = 202) {
         const resource = egress.logs.resourceLogs[0].resource;
-        const response = await fetch(ingest.origin + path, {
+        const origin = path === "/v1/network-evidence" ? networkReceiver.origin : ingest.origin;
+        const response = await fetch(origin + path, {
           method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
           body: JSON.stringify({ resourceLogs: [{ resource, scopeLogs: [{ logRecords: observations }] }] }),
         });

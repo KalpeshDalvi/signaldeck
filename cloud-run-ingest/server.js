@@ -17,6 +17,7 @@ const pool = new pg.Pool({...dbConfig, max:3, idleTimeoutMillis:30000, connectio
 const INGESTION_KEY = process.env.SIGNALDECK_INGESTION_KEY;
 const NETWORK_EVIDENCE_KEY = process.env.SIGNALDECK_NETWORK_EVIDENCE_KEY;
 const NETWORK_EVIDENCE_ENABLED = Boolean(NETWORK_EVIDENCE_KEY) && NETWORK_EVIDENCE_KEY !== INGESTION_KEY;
+const networkScope = configuredNetworkScope(process.env.SIGNALDECK_NETWORK_EVIDENCE_SCOPE);
 const NETWORK_ROUTE = "/v1/network-evidence";
 const NETWORK_PROVENANCE = "signaldeck.network.verified_origin";
 const networkEvents = new Map([
@@ -27,8 +28,24 @@ const networkEvents = new Map([
 // Enable only after 003_durable_investigations.sql is applied and verified.
 const ARCHIVE_ENABLED = process.env.SIGNALDECK_ARCHIVE_ENABLED === "true";
 
-if (!(DATABASE_URL || (PGHOST && PGDATABASE && PGUSER && PGPASSWORD)) || !INGESTION_KEY) {
-  console.error("Missing database connection settings or SIGNALDECK_INGESTION_KEY");
+if (networkScope && (!process.env.SIGNALDECK_WORKSPACE_ID || !NETWORK_EVIDENCE_ENABLED || INGESTION_KEY ||
+    projectTraceSource || ARCHIVE_ENABLED)) {
+  console.error("The scoped network receiver requires its own workspace setting and evidence key");
+  process.exit(1);
+}
+if (!(DATABASE_URL || (PGHOST && PGDATABASE && PGUSER && PGPASSWORD)) || (!networkScope && !INGESTION_KEY)) {
+  console.error("Missing database connection settings or ingestion credential");
+  process.exit(1);
+}
+
+function configuredNetworkScope(raw) {
+  if (raw === undefined) return null;
+  try {
+    const scope = JSON.parse(raw);
+    if (scope && Object.keys(scope).length === 4 && ["cluster", "namespace", "service", "environment"].every(key =>
+      typeof scope[key] === "string" && /^[A-Za-z0-9_.:/@-]{1,180}$/.test(scope[key]))) return scope;
+  } catch {}
+  console.error("Invalid SIGNALDECK_NETWORK_EVIDENCE_SCOPE");
   process.exit(1);
 }
 
@@ -212,6 +229,7 @@ const server = http.createServer(async (req,res)=>{
     if (req.method !== "POST") return json(res,405,{error:"method_not_allowed"});
     if (projectTraceSource && req.url !== "/v1/traces") return json(res,404,{error:"not_found"});
     const trustedNetwork = req.url === NETWORK_ROUTE;
+    if (networkScope && !trustedNetwork) return json(res,404,{error:"not_found"});
     if (trustedNetwork && !NETWORK_EVIDENCE_ENABLED) return json(res,401,{error:"unauthorized"});
     const key = trustedNetwork ? NETWORK_EVIDENCE_KEY : INGESTION_KEY;
     if (!authorized(req.headers.authorization, key)) return json(res,401,{error:"unauthorized"});
@@ -233,6 +251,11 @@ const server = http.createServer(async (req,res)=>{
     if (!markNetworkEvidence(records, trustedNetwork) || (trustedNetwork && !records.length)) {
       return json(res, 400, {error:"invalid_network_evidence"});
     }
+    if (networkScope && records.some(record => record.service_name !== networkScope.service ||
+        record.environment !== networkScope.environment || record.attributes["k8s.cluster.uid"] !== networkScope.cluster ||
+        record.attributes["k8s.namespace.name"] !== networkScope.namespace)) {
+      return json(res,403,{error:"network_scope_mismatch"});
+    }
     await save(records, trustedNetwork);
     return json(res,202,{backend:"postgresql",accepted:records.length});
   } catch (err) {
@@ -241,7 +264,8 @@ const server = http.createServer(async (req,res)=>{
       if (status === 503) console.error("project_trace_ingest_unavailable", err?.code ?? err?.name);
       return json(res,status,{error:status === 413 ? "request_too_large" : status === 400 ? "invalid_trace_batch" : "ingest_unavailable"});
     }
-    console.error(err);
+    if (networkScope) console.error("network_evidence_ingest_error", err?.code ?? err?.name);
+    else console.error(err);
     return json(res,err?.status??(err instanceof SyntaxError?400:503),{error:err?.status===413?"request_too_large":err instanceof SyntaxError?"invalid_json":"ingest_unavailable"});
   }
 });

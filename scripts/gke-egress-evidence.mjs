@@ -81,7 +81,7 @@ function record(name, reference, message, at, attempt, attributes = {}, linked =
     body: { stringValue: message },
     attributes: Object.entries({
       "event.name": name, "signaldeck.network.source_ref": reference, "k8s.cluster.uid": attempt.cluster,
-      "k8s.node.name": attempt.node, ...attributes,
+      "k8s.namespace.name": attempt.namespace, "k8s.node.name": attempt.node, ...attributes,
     }).map(attribute),
   };
 }
