@@ -109,6 +109,14 @@ The Correlation page evaluates an application dependency span, paired destinatio
 
 The collection command supports destination-side GCP VPC firewall connection logs for TCP/IPv4. It requires instrumented tuples that can be matched exactly. Without a control, a unique destination ingress deny for the failed tuple produces a firewall-only finding. If a control is supplied, both tuples and their complementary verdicts must match. If source ports are translated, the required provider records are missing, or their decisions are ambiguous, the collection cannot establish that match. A policy observed after the failure cannot establish incident-time configuration. [VPC firewall record format](https://docs.cloud.google.com/vpc/docs/vpc-log-format)
 
+### Shared VPC collection
+
+For Shared VPC, add a `workload` object with the GKE cluster's service `project`, `location` (region or zone), and `cluster` (cluster name). Keep `receiver.project` set to the VM's service project. Run `node scripts/collect-gke-egress.mjs discover ATTEMPTS_JSON` to preview the resolved cluster, host VPC, and VM subnet. Normal collection runs the same discovery. It checks that the cluster UID matches the probe and that the destination IP belongs to a VM interface on the cluster's primary VPC. [GKE network configuration](https://docs.cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters#NetworkConfig)
+
+The reader needs access to describe the cluster and VM in their service projects and query the relevant firewall logs in the VPC host project. Enable Firewall Rules Logging with VM and VPC metadata on the applicable rule. Records must match the host log origin, VPC, subnet, destination VM, and timed TCP tuple. The RCA shows the workload, host network, and destination projects for accepted evidence. If the host log read is denied or the VPC identity cannot be verified, collection returns an error and emits no evidence. Packets without a Shared VPC workload keep the existing single-project collection path. [Firewall log location](https://docs.cloud.google.com/firewall/docs/troubleshoot/firewall-policies-logs) · [Firewall log fields](https://docs.cloud.google.com/firewall/docs/vpc-log-format)
+
+This path covers GKE's primary network to a VM's primary IPv4 address. Validate a cross-project connection with an approved workload and a logged destination. Current checks use observed firewall decisions. Live route analysis, automatic audit-change correlation across projects, and collection through centralized log buckets need separate coverage.
+
 ### Dedicated network evidence receiver
 
 Deploy a separate Cloud Run service from the ingest image for the approved GKE workload. Require Cloud Run authentication and grant invocation to the scoped producer identity. Keep the generic OTLP service on its existing configuration.

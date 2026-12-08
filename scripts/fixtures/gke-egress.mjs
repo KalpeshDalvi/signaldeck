@@ -121,3 +121,16 @@ export function rawGkeEgressFixture() {
     }] },
   };
 }
+
+export function sharedVpcEgressFixture() {
+  const fixture = rawGkeEgressFixture();
+  const vpc = { project: "fixture-network-host", name: "shared-services", subnet: "database-subnet" };
+  fixture.attempts.workload = { project: "fixture-workload", location: "us-central1", cluster: "gke-services" };
+  fixture.attempts.receiver.project = "fixture-data";
+  for (const entry of fixture.entries) {
+    entry.logName = `projects/${vpc.project}/logs/compute.googleapis.com%2Ffirewall`;
+    entry.jsonPayload.instance.project_id = fixture.attempts.receiver.project;
+    entry.jsonPayload.vpc = { project_id: vpc.project, vpc_name: vpc.name, subnetwork_name: vpc.subnet };
+  }
+  return { ...fixture, vpc };
+}
