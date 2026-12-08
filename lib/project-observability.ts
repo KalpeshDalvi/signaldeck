@@ -8,7 +8,7 @@ export type ProjectView = "overview" | "incidents" | "correlation" | "traces" | 
 type Lab = Extract<AlertSource, { kind: "archive" }>;
 type CloudRun = Extract<AlertSource, { kind: "cloud-run" }>;
 type Spans =
-  | { status: "available"; records: TelemetryRecord[] }
+  | { status: "available"; records: TelemetryRecord[]; selectedRecords?: TelemetryRecord[] }
   | { status: "unavailable" | "not_configured" };
 
 export type ProjectObservation =
@@ -103,6 +103,16 @@ async function readProjectSpans(source: Lab, minutes: number, appWorkspace?: str
   }
 }
 
+async function readSpanObservation(source: Lab, minutes: number, appWorkspace?: string, range?: ObservationRange, trace?: string): Promise<Spans> {
+  const sample = await readProjectSpans(source, minutes, appWorkspace, range, range ? trace : undefined);
+  if (range || !trace || sample.status !== "available" || sample.records.some(record => record.trace_id === trace)) return sample;
+
+  const selection = await readProjectSpans(source, minutes, appWorkspace, undefined, trace);
+  return selection.status === "available"
+    ? { ...sample, selectedRecords: selection.records.filter(record => record.trace_id === trace) }
+    : sample;
+}
+
 export async function readProjectObservations(sources: AlertSource[], view: ProjectView, minutes: number, range?: ObservationRange, trace?: string) {
   const observations: ProjectObservation[] = [];
   const reader = view !== "incidents"
@@ -126,13 +136,13 @@ export async function readProjectObservations(sources: AlertSource[], view: Proj
             minutes: view === "logs" || view === "traces" || view === "correlation" ? minutes : 1440, range }),
           view === "logs" ? readCloudRunContainerLogs(source.target, minutes, range) : null,
           reader && appWorkspace && source.target.archiveWorkspace === appWorkspace && (view !== "logs" || source.target.containerLogView)
-            ? readProjectSpans(reader, minutes, appWorkspace, range, trace) : null,
+            ? readSpanObservation(reader, minutes, appWorkspace, range, trace) : null,
           endpointChecks(source.target.archiveWorkspace),
         ]);
         return { kind: source.kind, source, requests, containerLogs, appSpans, endpointChecks: checks };
       }
       const [spans, archive] = await Promise.all([
-        view === "incidents" || view === "logs" ? null : readProjectSpans(source, minutes, undefined, range, trace),
+        view === "incidents" || view === "logs" ? null : readSpanObservation(source, minutes, undefined, range, trace),
         view === "traces" || view === "correlation" || view === "logs" ? null : readProjectArchive(source),
       ]);
       return { kind: source.kind, source, spans, archive };
