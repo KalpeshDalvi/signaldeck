@@ -376,6 +376,11 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 - **Implemented and verified locally.** Trace rows show the operation, Central timestamp, and abbreviated trace ID. The selected trace stays open across time range changes while its spans are available. When the selected trace falls outside the rolling sample, the dashboard fetches it by ID through the existing scoped span reader. When no matching span is available, the dashboard leaves the other rows selectable and reports that the selection is unavailable. The production build, archive tests, and disposable PostgreSQL browser scenario passed.
 - **Deployed and runtime-verified December 8 Central.** Dashboard revision `signaldeck-production-trace-selection-v1`, built from `c8c2631`, serves 100% of production traffic. Signed-in checks on the zero-traffic candidate and canonical dashboard verified distinct trace IDs, Central timestamps, exact-ID lookup outside the latest 50, and the unavailable state when narrowing the range. IAP remains active. The temporary candidate tag was removed. Roll back by routing production traffic to `signaldeck-production-flow-audit-v1`. [Rollout record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7521620224)
 
+### Kubernetes workspace navigation candidate · December 14, 2026 Central
+
+- GKE reported `signaldeck-lab` running. The signed-in Lab Kubernetes page showed the cluster and checkout Pod state. The MVP revision runs in `spacical-production`, with a configured link to the default Lab workspace and no raw Lab reader.
+- The candidate links the MVP Kubernetes page to the configured Lab Kubernetes view when those workspaces differ. The Lab dashboard continues to read and show its own Kubernetes telemetry. Dashboard rollout is pending approval.
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

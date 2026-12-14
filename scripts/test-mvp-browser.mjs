@@ -475,6 +475,13 @@ test("disposable browser completes a linked incident and retains its resolution 
       const page = await browser.newPage();
       page.setDefaultTimeout(10000);
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(production.origin + "/kubernetes");
+      const labKubernetes = page.getByRole("link", { name: "Open Lab Kubernetes" });
+      assert.equal(await labKubernetes.getAttribute("href"), app.origin + "/kubernetes");
+      assert.equal(await page.getByText("No cluster connected", { exact: true }).count(), 0);
+      await labKubernetes.click();
+      await page.getByRole("heading", { name: "Connected cluster", exact: true }).waitFor();
+      assert.equal(new URL(page.url()).origin, app.origin);
       await page.goto(production.origin + "/");
       await page.getByRole("link", { name: "View project alerts" }).click();
       const picker = page.getByRole("button", { name: /^Filter projects,/ });
