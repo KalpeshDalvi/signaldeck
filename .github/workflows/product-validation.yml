@@ -93,6 +93,8 @@ jobs:
         run: npx tsx --test lib/test/cloud-run-monitor.test.ts lib/test/application-flow.test.ts
       - name: Replay Autopilot egress evidence and score causal findings
         run: npm run test:egress-rca
+      - name: Verify VM failover evidence and the internal client probe
+        run: npm run test:vm-failover
       - name: Typecheck dashboard
         run: npx tsc --noEmit
       - name: Build dashboard

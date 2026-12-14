@@ -389,6 +389,12 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 
 ## 6. Acceptance criteria and work after the immediate blocker
 
+### Internal VM failover probe candidate
+
+- The command records one internal client request and correlates native firewall, VM audit, and NGINX records. Synthetic coverage verifies a completed East stop, a matching deny before a passthrough ILB backend, and eventual Central recovery through NGINX.
+- The collector reads only the registered projects. It leaves the blocked hop unverified for proxy ILBs without a verified backend connection. A successful request with missing upstream evidence leaves Central recovery unverified.
+- The command is ready for an approved VM path trial. Dashboard integration and recurring execution are separate work. [Configuration and limits](product-architecture-and-release.md#internal-client-vm-failover-check)
+
 **M3 durable archive acceptance:**
 - A newly ingested, authentic failed lab span creates a persistent investigation and at least one immutable evidence record.
 - Source ID, original event timestamp, source type, observation/capture timestamps and reasoned limitation are visible.

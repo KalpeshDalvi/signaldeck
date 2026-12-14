@@ -224,3 +224,44 @@ After approval, stage both revisions and confirm their environment, identity, an
 ## Release state
 
 The IAP-protected internal pilot is live. The latest revisions, lab results, and rollback points are recorded in the [handoff](CODEX_HANDOFF.md).
+
+## Internal client VM failover check
+
+The check covers one registered client path through an internal load balancer and NGINX to an application upstream. Run the probe from an approved VM on the affected client network. It sends one GET to the configured private IPv4 address, uses normal TLS verification for HTTPS, and records the connection timing, source port when available, HTTP result, and a generated request ID. It keeps response bodies out of the report and does not follow redirects.
+
+```json
+{
+  "pathId": "checkout-internal",
+  "clientAddress": "10.1.1.20",
+  "loadBalancerType": "internal-passthrough",
+  "endpoint": {
+    "protocol": "https",
+    "host": "checkout.example.internal",
+    "address": "10.2.1.10",
+    "port": 443,
+    "path": "/health"
+  },
+  "network": { "hostProject": "network-project", "name": "shared-vpc" },
+  "proxies": [
+    { "project": "nginx-project", "zone": "us-central1-a", "name": "nginx-central", "instanceId": "301" }
+  ],
+  "eastInstances": [
+    { "project": "application-project", "zone": "us-east1-a", "instanceId": "701" }
+  ],
+  "centralUpstreams": [
+    { "address": "10.3.1.10", "port": 8443 }
+  ]
+}
+```
+
+```bash
+node scripts/check-vm-failover.mjs probe target.json > failed-probe.json
+node scripts/check-vm-failover.mjs probe target.json > recovery-probe.json
+node scripts/check-vm-failover.mjs collect target.json failed-probe.json recovery-probe.json
+```
+
+Capture the recovery probe after an approved recovery action using the same client and endpoint. Omit its file when investigating an active failure. The read-only collection queries the VPC host project for Firewall Rules Logging, the East VM projects for Compute Engine Admin Activity, and the NGINX VM projects for the `signaldeck-nginx-access` log. The structured NGINX log must include `client_request_id` from the incoming `X-Request-ID`, `status`, `upstream_addr`, and `upstream_status` and be attributed to the original VM. Use `analyze target.json evidence.json` to replay saved observations with `failed`, optional `recovery`, and arrays named `firewall`, `computeAudit`, and `nginx`. The report retains the corresponding provider record references. [NGINX upstream variables](https://nginx.org/en/docs/http/ngx_http_upstream_module.html#variables) · [Compute Engine audit logs](https://docs.cloud.google.com/compute/docs/logging/audit-logging)
+
+For an internal passthrough Network Load Balancer, the firewall finding requires a matching ingress denial on a registered NGINX backend with the exact client and VIP TCP tuple. For `internal-proxy`, the probe and upstream recovery checks still apply. Establishing a firewall cause requires a separate verified proxy-to-NGINX connection because the proxy opens its own backend connection. A completed East VM stop is shown as a separate observation. A response verifies Central recovery only when the same request ID appears in the NGINX log and the final successful upstream is registered in Central. [Passthrough load balancer behavior](https://docs.cloud.google.com/load-balancing/docs/internal) · [Proxy-only subnet behavior](https://docs.cloud.google.com/load-balancing/docs/proxy-only-subnets)
+
+The command-line path is exercised by the local regression suite. Scheduling, production dashboard integration, and a trial against a real VM deployment remain pending. A successful probe establishes the configured endpoint and upstream response. A health route that skips the database leaves database recovery unverified.
