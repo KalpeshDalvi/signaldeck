@@ -213,6 +213,14 @@ Configure a separate approved Cloud Logging container view on the existing dashb
 
 Before promotion, verify a normal response and a controlled failure on an isolated or zero-traffic revision. The same trace must appear in the Cloud Run request, application span, and structured log. Confirm that opening the matched link leads to the exact waterfall and that the same evidence stays outside the Lab and other services. Roll back by restoring earlier dashboard traffic and the prior Spacical revision or clearing the opt-in setting. This candidate reuses the existing span reader and requires no database migration.
 
+## Production Lab Kubernetes inventory
+
+The MVP dashboard reads recent Lab inventory through `GET /v1/project-kubernetes` on the existing private read API. Configure a dedicated `SIGNALDECK_PROJECT_KUBERNETES_KEY` on the read API and dashboard using the same pinned Secret Manager version, separate from the existing alert, raw reader, archive, and span keys. Configure `SIGNALDECK_PROJECT_KUBERNETES_CLUSTER=signaldeck-lab` and `SIGNALDECK_PROJECT_KUBERNETES_NAMESPACE=signaldeck-lab` on the Lab read API. The reader's existing workspace binding fixes the workspace. Dashboard requests use the existing Cloud Run ID-token flow.
+
+The feed returns the latest observation for each Pod, Deployment, and Service in the last 90 seconds and caps responses at 200 objects. It omits Pod IPs, container details, and event message bodies. The dashboard refreshes every 30 seconds and links to Lab for full details. An object can remain in the sample until its last observation ages out.
+
+After approval, stage both revisions and confirm their environment, identity, and ingress settings. Verify that the inventory key is rejected by the raw telemetry route, that the signed-in MVP Kubernetes page receives real Lab observations, and that named workloads and ready replicas agree with the Kubernetes API. Check that the newest observation advances and production checkout traces continue arriving. Roll back dashboard traffic first, then revert the reader revision if necessary.
+
 ## Release state
 
 The IAP-protected internal pilot is live. The latest revisions, lab results, and rollback points are recorded in the [handoff](CODEX_HANDOFF.md).

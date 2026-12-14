@@ -381,6 +381,12 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 - GKE reported `signaldeck-lab` running. The signed-in Lab Kubernetes page showed the cluster and checkout Pod state. The MVP revision runs in `spacical-production`, with a configured link to the default Lab workspace and no raw Lab reader.
 - The candidate links the MVP Kubernetes page to the configured Lab Kubernetes view when those workspaces differ. The Lab dashboard continues to read and show its own Kubernetes telemetry. Dashboard rollout is pending approval.
 
+### Production Lab Kubernetes inventory candidate · December 14, 2026 Central
+
+- Signed-in production Traces showed the newest checkout observation advance from 1:57:59 PM to 1:58:09 PM CST across two reads. The latter was approximately three seconds old on inspection. Direct Google Cloud reads confirmed the existing Lab cluster was running.
+- A candidate production view renders observed Pods, Deployments, and Services from a read-only feed scoped to the Lab workspace, cluster, and namespace. The display refreshes every 30 seconds, shows the latest observation time, and reports an empty or unavailable feed without implying a healthy cluster. The existing Lab dashboard still provides event history and details.
+- Rollout needs one dedicated key and new revisions of the existing read API and production dashboard. No new cluster, collector, or database migration is required. [Configuration and rollout checks](product-architecture-and-release.md#production-lab-kubernetes-inventory)
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**

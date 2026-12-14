@@ -15,6 +15,14 @@ if (projectSpansKey && (projectSpansKey === key || projectSpansKey === alertFeed
 }
 const projectArchiveKey = process.env.SIGNALDECK_PROJECT_ARCHIVE_KEY;
 const appSpansKey = process.env.SIGNALDECK_APP_SPANS_KEY;
+const kubernetesKey = process.env.SIGNALDECK_PROJECT_KUBERNETES_KEY;
+const kubernetesCluster = process.env.SIGNALDECK_PROJECT_KUBERNETES_CLUSTER;
+const kubernetesNamespace = process.env.SIGNALDECK_PROJECT_KUBERNETES_NAMESPACE;
+const kubeLabel = value => typeof value === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value);
+if (kubernetesKey && ([key, alertFeedKey, projectSpansKey, projectArchiveKey, appSpansKey].includes(kubernetesKey) ||
+    !kubeLabel(kubernetesCluster) || !kubeLabel(kubernetesNamespace))) {
+  throw new Error("Project Kubernetes requires a distinct key, a cluster and a namespace");
+}
 const appSpansWorkspace = process.env.SIGNALDECK_APP_SPANS_WORKSPACE;
 if (appSpansKey && ([key, alertFeedKey, projectSpansKey, projectArchiveKey].includes(appSpansKey) ||
     !appSpansWorkspace || appSpansWorkspace === "default" || appSpansWorkspace === workspace ||
@@ -46,6 +54,26 @@ function authorized(header, expectedKey = key) {
 }
 const columns = "id,workspace_id,signal_type,service_name,environment,severity,message,trace_id,span_id,parent_span_id,duration_ms,status_code,attributes,observed_at,created_at";
 const types = new Set(["log", "trace", "metric", "k8s_event"]);
+
+function projectKubernetesRow({ kind, name, observed_at, attributes }) {
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  let state = {};
+  if (kind === "Pod") {
+    const phase = attributes["k8s.pod.phase"];
+    const ready = attributes["k8s.pod.ready"];
+    state = {
+      phase: ["Pending", "Running", "Succeeded", "Failed", "Unknown"].includes(phase) ? phase : "Unknown",
+      ready: typeof ready === "boolean" ? ready : null,
+      restarts: count(attributes["k8s.pod.restart_count"]),
+    };
+  } else if (kind === "Deployment") {
+    state = { desired: count(attributes["k8s.deployment.replicas"]), ready: count(attributes["k8s.deployment.ready_replicas"]) };
+  } else {
+    const type = attributes["k8s.service.type"];
+    state = { type: ["ClusterIP", "NodePort", "LoadBalancer", "ExternalName"].includes(type) ? type : "Unknown" };
+  }
+  return { kind, name, observed_at, ...state };
+}
 
 // Historical queries are bounded to 2h and 90d to protect latency and data scope.
 function queryWindow(url, minutes) {
@@ -187,6 +215,32 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     if (req.method === "GET" && url.pathname === "/healthz") return send(res, 200, { status: "ok" });
+    if (url.pathname === "/v1/project-kubernetes") {
+      if (!kubernetesKey) return send(res, 404, { error: "not_found" });
+      if (!authorized(req.headers.authorization, kubernetesKey)) return send(res, 401, { error: "unauthorized" });
+      if (req.method !== "GET") return send(res, 405, { error: "method_not_allowed" });
+      if (url.search) return send(res, 400, { error: "invalid_query" });
+      const result = await pool.query(
+        `WITH latest AS (
+           SELECT DISTINCT ON (attributes->>'k8s.kind', attributes->>'k8s.object.name')
+                  attributes->>'k8s.kind' AS kind, attributes->>'k8s.object.name' AS name, observed_at, attributes
+           FROM public.telemetry_events
+           WHERE workspace_id = $1 AND signal_type = 'k8s_event'
+             AND attributes->>'k8s.cluster.name' = $2 AND attributes->>'k8s.namespace.name' = $3
+             AND attributes->>'k8s.kind' IN ('Pod', 'Deployment', 'Service')
+             AND attributes->>'k8s.object.name' ~ '^[a-z0-9][a-z0-9.-]{0,252}$'
+             AND observed_at BETWEEN now() - interval '90 seconds' AND now() + interval '5 seconds'
+           ORDER BY attributes->>'k8s.kind', attributes->>'k8s.object.name', observed_at DESC, id DESC
+         )
+         SELECT * FROM latest WHERE attributes->>'k8s.watch.type' IS DISTINCT FROM 'DELETED'
+         ORDER BY observed_at DESC, kind, name LIMIT 201`,
+        [workspace, kubernetesCluster, kubernetesNamespace]
+      );
+      return send(res, 200, {
+        workspace_id: workspace, cluster: kubernetesCluster, namespace: kubernetesNamespace,
+        limited: result.rows.length > 200, resources: result.rows.slice(0, 200).map(projectKubernetesRow),
+      });
+    }
     if (url.pathname === "/v1/alert-feed") {
       if (!alertFeedKey) return send(res, 404, { error: "not_found" });
       if (!authorized(req.headers.authorization, alertFeedKey)) return send(res, 401, { error: "unauthorized" });

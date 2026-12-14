@@ -26,6 +26,7 @@ const networkKey = "fixture-network-key";
 const readKey = "fixture-read-key";
 const alertFeedKey = "fixture-alert-feed-key";
 const projectSpansKey = "fixture-project-spans-key";
+const kubernetesKey = "fixture-kubernetes-key";
 const appSpansKey = "fixture-app-project-spans-key";
 const appIngestKey = "fixture-spacical-app-ingest-key";
 const appTracePassword = "fixture-project-trace-writer";
@@ -234,6 +235,8 @@ test("disposable browser completes a linked incident and retains its resolution 
       file: "cloud-run-read-api/server.js", port: 18800, endpoint: "/healthz",
       env: { ...databaseEnv, PGUSER: "signaldeck_reader", PGPASSWORD: readerPassword, SIGNALDECK_READ_KEY: readKey, SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey,
         SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey, SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES: "default,spacical-production",
+        SIGNALDECK_PROJECT_KUBERNETES_KEY: kubernetesKey, SIGNALDECK_PROJECT_KUBERNETES_CLUSTER: "fixture-lab",
+        SIGNALDECK_PROJECT_KUBERNETES_NAMESPACE: "signaldeck-lab",
         SIGNALDECK_APP_SPANS_KEY: appSpansKey, SIGNALDECK_APP_SPANS_WORKSPACE: "spacical-production" },
     });
     const appIngest = await start(t, {
@@ -319,14 +322,16 @@ test("disposable browser completes a linked incident and retains its resolution 
     let failAlertFeed = false;
     let alertFeedReads = 0;
     let failProjectSpans = false;
+    let failKubernetesFeed = false;
     const gateway = await serve(t, async (request, response) => {
       const pathname = new URL(request.url, reader.origin).pathname;
       const isAlertFeed = pathname === "/v1/alert-feed";
       const isProjectSpans = pathname === "/v1/project-spans";
+      const isKubernetesFeed = pathname === "/v1/project-kubernetes";
       const isAppSpans = pathname === "/v1/app-project-spans";
       const isProjectArchive = pathname === "/v1/project-incidents" || pathname === "/v1/project-availability" ||
         pathname.startsWith("/v1/project-investigations");
-      const requiredKey = isAlertFeed ? alertFeedKey : isProjectSpans ? projectSpansKey : isAppSpans ? appSpansKey :
+      const requiredKey = isKubernetesFeed ? kubernetesKey : isAlertFeed ? alertFeedKey : isProjectSpans ? projectSpansKey : isAppSpans ? appSpansKey :
         isProjectArchive ? projectArchiveKey : readKey;
       if (request.headers.authorization !== "Bearer " + requiredKey ||
           request.headers["x-serverless-authorization"] !== "Bearer " + token) {
@@ -338,6 +343,7 @@ test("disposable browser completes a linked incident and retains its resolution 
         if (failAlertFeed) { response.writeHead(503).end(); return; }
       }
       if (isProjectSpans && failProjectSpans) { response.writeHead(503).end(); return; }
+      if (isKubernetesFeed && failKubernetesFeed) { response.writeHead(503).end(); return; }
       try {
         const target = new URL(reader.origin);
         const requested = new URL(request.url, reader.origin);
@@ -452,6 +458,7 @@ test("disposable browser completes a linked incident and retains its resolution 
         SIGNALDECK_WORKSPACE_ID: "spacical-production",
         SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_API_AUDIENCE: reader.origin,
         SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey, SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey,
+        SIGNALDECK_PROJECT_KUBERNETES_KEY: kubernetesKey,
         SIGNALDECK_ALERT_FEED_WORKSPACE: "default", SIGNALDECK_ALERT_FEED_DASHBOARD_URL: app.origin,
         SIGNALDECK_PROJECT_ENDPOINTS_ENABLED: "true", SIGNALDECK_APP_SPANS_KEY: appSpansKey,
         SIGNALDECK_APP_SPANS_WORKSPACE: "spacical-production",
@@ -475,7 +482,51 @@ test("disposable browser completes a linked incident and retains its resolution 
       const page = await browser.newPage();
       page.setDefaultTimeout(10000);
       await page.setViewportSize({ width: 390, height: 844 });
+      await db.query(`
+        INSERT INTO public.telemetry_events (workspace_id,signal_type,service_name,environment,message,attributes,observed_at)
+        SELECT workspace, 'k8s_event', name, 'lab', 'private fixture kube message',
+          jsonb_build_object('k8s.kind', kind, 'k8s.object.name', name, 'k8s.cluster.name', cluster,
+            'k8s.namespace.name', namespace, 'k8s.pod.phase', 'Running', 'k8s.pod.ready', ready,
+            'k8s.pod.restart_count', 0, 'k8s.pod.ip', '10.123.42.99',
+            'k8s.deployment.ready_replicas', 2, 'k8s.deployment.replicas', 2, 'k8s.service.type', 'ClusterIP',
+            'k8s.watch.type', watch_type),
+          now() - age * interval '1 second'
+        FROM (VALUES
+          ('default','checkout-abc','Pod','fixture-lab','signaldeck-lab',12,false,'MODIFIED'),
+          ('default','checkout-abc','Pod','fixture-lab','signaldeck-lab',2,true,'MODIFIED'),
+          ('default','checkout','Deployment','fixture-lab','signaldeck-lab',2,true,'MODIFIED'),
+          ('default','inventory','Service','fixture-lab','signaldeck-lab',2,true,'MODIFIED'),
+          ('default','stale-pod','Pod','fixture-lab','signaldeck-lab',110,true,'MODIFIED'),
+          ('default','deleted-pod','Pod','fixture-lab','signaldeck-lab',10,true,'MODIFIED'),
+          ('default','deleted-pod','Pod','fixture-lab','signaldeck-lab',1,true,'DELETED'),
+          ('default','hidden-cluster','Pod','other-cluster','signaldeck-lab',1,true,'MODIFIED'),
+          ('default','hidden-namespace','Pod','fixture-lab','other-namespace',1,true,'MODIFIED'),
+          ('other','hidden-workspace','Pod','fixture-lab','signaldeck-lab',1,true,'MODIFIED')
+        ) AS fixtures(workspace,name,kind,cluster,namespace,age,ready,watch_type)
+      `);
+      const kubernetesPath = "/v1/project-kubernetes";
+      assert.equal((await requestFeed(kubernetesPath, projectSpansKey)).status, 401);
+      assert.equal((await requestFeed("/v1/telemetry", kubernetesKey)).status, 401);
+      assert.equal((await requestFeed(kubernetesPath + "?workspace=other", kubernetesKey)).status, 400);
+      assert.equal((await requestFeed(kubernetesPath, kubernetesKey, "POST")).status, 405);
+      const inventoryResponse = await requestFeed(kubernetesPath, kubernetesKey);
+      assert.equal(inventoryResponse.status, 200);
+      const scopedInventory = await inventoryResponse.json();
+      assert.equal(scopedInventory.workspace_id, "default");
+      assert.deepEqual(scopedInventory.resources.map(resource => resource.name).sort(), ["checkout", "checkout-abc", "inventory"]);
+      assert.equal(scopedInventory.resources.find(resource => resource.name === "checkout-abc").ready, true);
+      assert.doesNotMatch(JSON.stringify(scopedInventory), /private fixture|10\.123\.42\.99/);
       await page.goto(production.origin + "/kubernetes");
+      await page.getByRole("heading", { name: "fixture-lab", exact: true }).waitFor();
+      await page.getByText("Receiving inventory", { exact: true }).waitFor();
+      await page.getByText("checkout-abc", { exact: true }).waitFor();
+      await page.getByText("2/2 ready", { exact: true }).waitFor();
+      await page.getByText("ClusterIP", { exact: true }).waitFor();
+      failKubernetesFeed = true;
+      await page.reload();
+      await page.getByText("Inventory feed unavailable", { exact: true }).waitFor();
+      assert.equal(await page.getByText("checkout-abc", { exact: true }).count(), 0);
+      failKubernetesFeed = false;
       const labKubernetes = page.getByRole("link", { name: "Open Lab Kubernetes" });
       assert.equal(await labKubernetes.getAttribute("href"), app.origin + "/kubernetes");
       assert.equal(await page.getByText("No cluster connected", { exact: true }).count(), 0);
