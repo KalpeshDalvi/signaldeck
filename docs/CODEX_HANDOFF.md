@@ -381,6 +381,12 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 - GKE reported `signaldeck-lab` running. The signed-in Lab Kubernetes page showed the cluster and checkout Pod state. The MVP revision runs in `spacical-production`, with a configured link to the default Lab workspace and no raw Lab reader.
 - The candidate links the MVP Kubernetes page to the configured Lab Kubernetes view when those workspaces differ. The Lab dashboard continues to read and show its own Kubernetes telemetry. Dashboard rollout is pending approval.
 
+### Production Lab Kubernetes inventory candidate · December 14, 2026 Central
+
+- Signed-in production Traces showed the newest checkout observation advance from 1:57:59 PM to 1:58:09 PM CST across two reads. The latter was approximately three seconds old on inspection. Direct Google Cloud reads confirmed the existing Lab cluster was running.
+- A candidate production view renders observed Pods, Deployments, and Services from a read-only feed scoped to the Lab workspace, cluster, and namespace. The display refreshes every 30 seconds, shows the latest observation time, and reports an empty or unavailable feed without implying a healthy cluster. The existing Lab dashboard still provides event history and details.
+- **Deployed and runtime-verified December 14 Central.** The production dashboard `signaldeck-production-kube-inventory-v1` and private reader `signaldeck-read-api-kube-inventory-v2` serve 100% of traffic. The readiness decoder now accepts the integer strings observed in live collector records. Signed-in production displayed four Pods, three Deployments and two Services, and checkout at two of two ready, matching the GKE API. The inventory timestamp advanced and traces continued arriving. The dedicated credential remains pinned and IAP remains active. Temporary tags were removed. Rollback revisions are `signaldeck-production-trace-selection-v1` and `signaldeck-read-api-endpoint-audit-v1`. [Rollout record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7713164716)
+
 ## 6. Acceptance criteria and work after the immediate blocker
 
 **M3 durable archive acceptance:**
