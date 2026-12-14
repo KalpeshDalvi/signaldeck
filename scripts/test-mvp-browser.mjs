@@ -486,9 +486,9 @@ test("disposable browser completes a linked incident and retains its resolution 
         INSERT INTO public.telemetry_events (workspace_id,signal_type,service_name,environment,message,attributes,observed_at)
         SELECT workspace, 'k8s_event', name, 'lab', 'private fixture kube message',
           jsonb_build_object('k8s.kind', kind, 'k8s.object.name', name, 'k8s.cluster.name', cluster,
-            'k8s.namespace.name', namespace, 'k8s.pod.phase', 'Running', 'k8s.pod.ready', ready,
-            'k8s.pod.restart_count', 0, 'k8s.pod.ip', '10.123.42.99',
-            'k8s.deployment.ready_replicas', 2, 'k8s.deployment.replicas', 2, 'k8s.service.type', 'ClusterIP',
+            'k8s.namespace.name', namespace, 'k8s.pod.phase', 'Running', 'k8s.pod.ready', ready::text,
+            'k8s.pod.restart_count', '0', 'k8s.pod.ip', '10.123.42.99',
+            'k8s.deployment.ready_replicas', '2', 'k8s.deployment.replicas', '2', 'k8s.service.type', 'ClusterIP',
             'k8s.watch.type', watch_type),
           now() - age * interval '1 second'
         FROM (VALUES

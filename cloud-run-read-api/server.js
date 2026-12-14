@@ -56,14 +56,17 @@ const columns = "id,workspace_id,signal_type,service_name,environment,severity,m
 const types = new Set(["log", "trace", "metric", "k8s_event"]);
 
 function projectKubernetesRow({ kind, name, observed_at, attributes }) {
-  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const count = value => {
+    const number = typeof value === "string" && /^\d{1,16}$/.test(value) ? Number(value) : value;
+    return Number.isSafeInteger(number) && number >= 0 ? number : null;
+  };
   let state = {};
   if (kind === "Pod") {
     const phase = attributes["k8s.pod.phase"];
     const ready = attributes["k8s.pod.ready"];
     state = {
       phase: ["Pending", "Running", "Succeeded", "Failed", "Unknown"].includes(phase) ? phase : "Unknown",
-      ready: typeof ready === "boolean" ? ready : null,
+      ready: ready === true || ready === "true" ? true : ready === false || ready === "false" ? false : null,
       restarts: count(attributes["k8s.pod.restart_count"]),
     };
   } else if (kind === "Deployment") {
