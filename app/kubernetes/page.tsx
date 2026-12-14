@@ -1,7 +1,9 @@
 import { PageHeader } from "@/components/AppShell";
 import { CountMix, ReadinessBar } from "@/components/TelemetryVisuals";
+import { alertSources } from "@/lib/project-alerts";
 import { readTelemetry } from "@/lib/telemetry";
 import { formatCentralTime } from "@/lib/time";
+import { workspaceId } from "@/lib/workspace";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +53,22 @@ function podHealth(pod: KubeRecord): PodHealth {
 }
 
 export default async function Kubernetes() {
+  const lab = alertSources().find(source => source.kind === "archive");
+  if (lab && lab.workspace !== workspaceId()) {
+    const labKubernetesUrl = new URL("/kubernetes", lab.dashboard).href;
+    return <>
+      <PageHeader eyebrow="GKE EVIDENCE" title="Kubernetes" description="Open the workspace that receives Kubernetes telemetry." />
+      <article className="panel">
+        <div className="panel-title">
+          <div>
+            <h2>{lab.label}</h2>
+            <p>See the cluster, pods, deployments, Services, and events in the Lab workspace.</p>
+          </div>
+          <a className="button" href={labKubernetesUrl}>Open Lab Kubernetes</a>
+        </div>
+      </article>
+    </>;
+  }
   const records = await readTelemetry(500, "k8s_event");
   const pods = latestBy(records.filter((record) => record.attributes["k8s.kind"] === "Pod"), (record) => `${record.attributes["k8s.namespace.name"]}/${record.attributes["k8s.pod.name"] ?? record.attributes["k8s.object.name"]}`);
   const deployments = latestBy(records.filter((record) => record.attributes["k8s.kind"] === "Deployment"), (record) => `${record.attributes["k8s.namespace.name"]}/${record.attributes["k8s.deployment.name"]}`);
