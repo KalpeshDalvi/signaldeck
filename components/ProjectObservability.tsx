@@ -32,7 +32,7 @@ const views = {
   logs: { path: "/logs", title: "Logs", description: "Read current request records from the connected Cloud Logging views." },
 } as const;
 
-function viewHref(view: ProjectView | "alerts" | "history" | "investigations", selectedIds: string[], options?: {
+function viewHref(view: ProjectView | "alerts" | "history" | "investigations" | "vm-failover", selectedIds: string[], options?: {
   minutes?: number; trace?: string; at?: string; service?: string;
 }) {
   const query = new URLSearchParams();
@@ -42,7 +42,7 @@ function viewHref(view: ProjectView | "alerts" | "history" | "investigations", s
   if (options?.at) query.set("at", options.at);
   if (options?.service) query.set("service", options.service);
   const path = view === "alerts" ? "/alerts" : view === "history" ? "/incidents/history" :
-    view === "investigations" ? "/investigations" : views[view].path;
+    view === "investigations" ? "/investigations" : view === "vm-failover" ? "/correlation/vm-failover" : views[view].path;
   return query.size ? path + "?" + query.toString() : path;
 }
 
@@ -81,6 +81,10 @@ export function ProjectObservability({ sources, view, params }: {
       {view === "incidents" && <Link className="button" href={viewHref("history", selection.selectedIds)}
         prefetch={false}>Incident history</Link>}
       <Link className="button" href={viewHref("investigations", selection.selectedIds)} prefetch={false}>Saved RCAs</Link>
+      {view === "correlation" && <Link className="button"
+        href={viewHref("vm-failover", selection.selectedIds)}>
+        Review VM failover evidence
+      </Link>}
     </div>}
     {(view === "logs" || view === "traces" || view === "incidents") && <ProjectLiveRefresh requestSignals={view === "incidents"} />}
     {scopes.length > 0 && <div className={`project-observations project-incident-panels${overview ? " project-overview-queue" : ""}`}>

@@ -9,6 +9,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 import { chromium } from "playwright";
+import { vmFailoverFixture } from "./fixtures/vm-failover.mjs";
+import { analyzeVmFailover } from "./vm-failover-evidence.mjs";
 import { gkeEgressFixture, rawGkeEgressFixture } from "./fixtures/gke-egress.mjs";
 import { buildEgressEvidence } from "./gke-egress-evidence.mjs";
 import { normalizeCloudRunFailure, persistCloudRunFailures } from "../cloud-run-investigator/cloud-run-capture.js";
@@ -112,6 +114,53 @@ function traceFixture(status, hasFailedDependency = false) {
     }] },
   };
 }
+
+test("Correlation reviews an operator VM failover report in the browser", { timeout: 30_000 }, async t => {
+  await cp(new URL(".next/static/", root), new URL(".next/static/", standalone), { recursive: true });
+  const { origin } = await start(t, { file: "server.js", cwd: standalone, port: 18911, endpoint: "/api/health" });
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  assert.equal((await page.goto(origin + "/correlation")).status(), 200);
+  await page.getByRole("link", { name: "Review VM failover evidence" }).click();
+  await page.getByRole("heading", { name: "VM failover evidence" }).waitFor();
+  const outgoing = [];
+  page.on("request", request => outgoing.push(request));
+  const { config, evidence } = vmFailoverFixture();
+  const input = page.getByLabel("Open VM failover report");
+  const open = buffer => input.setInputFiles({ name: "report.json", mimeType: "application/json", buffer });
+
+  await open(Buffer.from(JSON.stringify(analyzeVmFailover(config, evidence))));
+  await page.getByText("Ingress denied before NGINX", { exact: true }).waitFor();
+  await page.getByText("Recovery response confirmed", { exact: true }).waitFor();
+  await page.getByText("original-nginx-central", { exact: true }).waitFor();
+  await page.getByText(/Imported operator report.*CST/).waitFor();
+  await page.getByText("VM 701 stop record", { exact: true }).click();
+  await page.getByText("original-east-stop", { exact: true }).waitFor();
+  await page.getByText("original-firewall-deny", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+
+  const missingRule = structuredClone(evidence);
+  missingRule.firewall[0].jsonPayload.rule_details = {};
+  await open(Buffer.from(JSON.stringify(analyzeVmFailover(config, missingRule))));
+  await page.getByText("Firewall denial observed", { exact: true }).waitFor();
+  await page.getByText("original-firewall-deny", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Ingress denied before NGINX", { exact: true }).count(), 0);
+
+  const proxyReport = analyzeVmFailover({ ...config, loadBalancerType: "internal-proxy" }, { ...evidence, nginx: [] });
+  await open(Buffer.from(JSON.stringify(proxyReport)));
+  await page.getByText("Blocked hop unverified", { exact: true }).waitFor();
+  await page.getByText("A later request succeeded. The serving region remains unverified.").waitFor();
+  assert.equal(await page.getByText("original-firewall-deny", { exact: true }).count(), 0);
+
+  await open(Buffer.from("{}"));
+  await page.getByRole("alert").getByText("Choose the JSON report produced by the VM failover check.").waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Request path" }).count(), 0);
+  assert.deepEqual(outgoing.filter(request => request.method() !== "GET" || request.postData()), []);
+  assert.deepEqual(errors, []);
+});
 
 test("disposable browser completes a linked incident and retains its resolution after replay",
   { skip: !dbUrl, timeout: 120_000 }, async t => {
@@ -648,6 +697,12 @@ test("disposable browser completes a linked incident and retains its resolution 
       await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
 
       await page.goto(production.origin + "/correlation?project=lab&project=gcp-fixture-project");
+      await page.getByRole("link", { name: "Review VM failover evidence" }).click();
+      await page.waitForURL(url => url.pathname === "/correlation/vm-failover");
+      assert.deepEqual(new URL(page.url()).searchParams.getAll("project"), ["lab", "gcp-fixture-project"]);
+      await page.getByRole("link", { name: "Back to Correlation" }).click();
+      await page.waitForURL(url => url.pathname === "/correlation");
+      assert.deepEqual(new URL(page.url()).searchParams.getAll("project"), ["lab", "gcp-fixture-project"]);
       await labSection.getByRole("heading", { name: "Observed failed paths" }).waitFor();
       await labSection.locator(".project-path").filter({ hasText: "inventory" }).waitFor();
       const map = labSection.getByRole("figure", { name: "Application flow", exact: true });

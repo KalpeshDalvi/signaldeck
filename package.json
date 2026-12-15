@@ -9,6 +9,7 @@
     "lint": "next lint",
     "test:mvp-browser": "node --test scripts/test-mvp-browser.mjs",
     "test:egress-rca": "tsx --test scripts/test-gke-egress-replay.mjs",
+    "test:vm-failover": "node --test scripts/test-vm-failover.mjs",
     "evaluate:egress-rca": "tsx scripts/evaluate-gke-egress.mjs"
   },
   "dependencies": {
