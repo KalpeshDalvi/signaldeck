@@ -142,6 +142,13 @@ test("Correlation reviews an operator VM failover report in the browser", { time
   await page.getByText("original-firewall-deny", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
+  const missingRule = structuredClone(evidence);
+  missingRule.firewall[0].jsonPayload.rule_details = {};
+  await open(Buffer.from(JSON.stringify(analyzeVmFailover(config, missingRule))));
+  await page.getByText("Firewall denial observed", { exact: true }).waitFor();
+  await page.getByText("original-firewall-deny", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Ingress denied before NGINX", { exact: true }).count(), 0);
+
   const proxyReport = analyzeVmFailover({ ...config, loadBalancerType: "internal-proxy" }, { ...evidence, nginx: [] });
   await open(Buffer.from(JSON.stringify(proxyReport)));
   await page.getByText("Blocked hop unverified", { exact: true }).waitFor();

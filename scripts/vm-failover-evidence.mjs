@@ -72,17 +72,24 @@ function findDeny(config, probe, entries) {
       time(entry.timestamp) >= time(probe.startedAt) - 2000 && time(entry.timestamp) <= time(probe.finishedAt) + 2000 &&
       matched(packet?.vpc, { project_id: config.network.hostProject, vpc_name: config.network.name }) &&
       config.proxies.some(vm => matched(packet?.instance, { project_id: vm.project, zone: vm.zone, vm_name: vm.name })) &&
-      String(packet.rule_details?.direction ?? "").toUpperCase() === "INGRESS" &&
       matched(packet.connection, {
         protocol: 6, src_ip: probe.clientAddress, src_port: probe.sourcePort,
         dest_ip: probe.endpoint.address, dest_port: probe.endpoint.port,
       });
   });
-  const rule = matching[0]?.jsonPayload.rule_details.reference;
-  return sourceId(rule) && matching.every(entry => matched(entry.jsonPayload, { disposition: "DENIED" }) &&
-    matched(entry.jsonPayload.rule_details, { action: "DENY", reference: rule }))
-    ? { ...providerRef(matching[0]), rule }
-    : null;
+  if (!matching.length || matching.some(({ jsonPayload }) => {
+    const { direction, action } = jsonPayload.rule_details ?? {};
+    return jsonPayload.disposition !== "DENIED" ||
+      (direction != null && String(direction).toUpperCase() !== "INGRESS") ||
+      (action != null && action !== "DENY");
+  })) return null;
+
+  const rules = new Set(matching.map(entry => entry.jsonPayload.rule_details?.reference).filter(sourceId));
+  const attributed = rules.size === 1 && matching.find(({ jsonPayload }) => {
+    const { reference, action, direction } = jsonPayload.rule_details ?? {};
+    return sourceId(reference) && action === "DENY" && String(direction).toUpperCase() === "INGRESS";
+  });
+  return { ...providerRef(attributed || matching[0]), rule: attributed ? attributed.jsonPayload.rule_details.reference : null };
 }
 
 function findEastStops(config, probe, entries) {
@@ -144,10 +151,12 @@ export function analyzeVmFailover(config, evidence) {
     pathId: target.pathId,
     failure: {
       requestId: failed.requestId, observedAt: failed.startedAt, probeOutcome: failed.outcome,
-      conclusion: denied ? "firewall_denied_before_nginx" : "unverified",
-      ...(denied ? {} : { limitation: config.loadBalancerType === "internal-proxy"
-        ? "A proxied connection needs a separate, verified backend-hop observation."
-        : "No unique firewall denial matched the client connection." }),
+      conclusion: denied?.rule ? "firewall_denied_before_nginx" : "unverified",
+      ...(denied?.rule ? {} : { limitation: denied
+        ? "A matching firewall denial was observed. The ingress rule was not identified in the available records."
+        : config.loadBalancerType === "internal-proxy"
+          ? "A proxied connection needs a separate, verified backend-hop observation."
+          : "No unique firewall denial matched the client connection." }),
       evidence: denied,
     },
     east: { completedStops: findEastStops(config, failed, computeAudit), configuredInstances: config.eastInstances.length },

@@ -35,7 +35,11 @@ export function readVmFailoverReport(value: unknown) {
   const failureConclusion = text(failure.conclusion, /^(firewall_denied_before_nginx|unverified)$/);
   const probeOutcome = text(failure.probeOutcome, /^(connect_timeout|http_response|response_timeout|connection_error|response_limit)$/);
   const firewallDenied = failureConclusion === "firewall_denied_before_nginx";
-  if (firewallDenied && probeOutcome !== "connect_timeout") throw new Error("Invalid firewall finding");
+  const firewall = failure.evidence == null ? null : record(failure.evidence);
+  if ((firewall && probeOutcome !== "connect_timeout") || (firewallDenied && !firewall) ||
+    (firewall && !firewallDenied && firewall.rule !== null)) {
+    throw new Error("Invalid firewall finding");
+  }
 
   const east = record(eastValue);
   const count = east.configuredInstances;
@@ -55,9 +59,9 @@ export function readVmFailoverReport(value: unknown) {
       requestId: requestId(failure.requestId),
       observedAt: date(failure.observedAt),
       probeOutcome,
-      firewall: firewallDenied ? {
-        ...source(failure.evidence, /^projects\/[a-z][a-z0-9-]{0,62}\/logs\/compute\.googleapis\.com%2Ffirewall$/),
-        rule: text(record(failure.evidence).rule, sourceId),
+      firewall: firewall ? {
+        ...source(firewall, /^projects\/[a-z][a-z0-9-]{0,62}\/logs\/compute\.googleapis\.com%2Ffirewall$/),
+        rule: firewallDenied ? text(firewall.rule, sourceId) : null,
       } : null,
     },
     east: {

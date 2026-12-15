@@ -64,7 +64,7 @@ export function VmFailoverReview() {
         <h2>Request path</h2>
         <ol className="vm-failover-path" aria-label="Client to application request path">
           <li><strong>Client</strong><small>{outcomes[review.failure.probeOutcome]}</small></li>
-          <li><strong>Internal load balancer</strong><small>{firewall ? "Ingress denied before NGINX" : "Blocked hop unverified"}</small></li>
+          <li><strong>Internal load balancer</strong><small>{firewall?.rule ? "Ingress denied before NGINX" : firewall ? "Firewall denial observed" : "Blocked hop unverified"}</small></li>
           <li><strong>NGINX</strong><small>{upstream ? "Recovery request matched" : "Recovery upstream unverified"}</small></li>
           <li><strong>Central application</strong><small>{upstream ? "Recovery response confirmed" : "Central recovery unverified"}</small></li>
         </ol>
@@ -72,11 +72,13 @@ export function VmFailoverReview() {
       <section className="panel">
         <h2>Client failure</h2>
         <p>Probe request <code>{review.failure.requestId}</code></p>
-        {firewall ? <>
+        {firewall?.rule ? <>
           <p>The report matched the timed-out client connection to an ingress denial on the NGINX backend.</p>
           <p>Firewall rule <code>{firewall.rule}</code></p>
-          <SourceReference evidence={firewall} />
-        </> : <p>The available evidence leaves the failure mechanism unverified.</p>}
+        </> : firewall
+          ? <p>Cloud Logging recorded a denial for the exact connection. The available records leave the ingress rule unverified.</p>
+          : <p>The available evidence leaves the failure mechanism unverified.</p>}
+        {firewall && <SourceReference evidence={firewall} />}
       </section>
       <section className="panel">
         <h2>East VM changes</h2>

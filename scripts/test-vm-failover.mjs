@@ -38,6 +38,27 @@ test("does not claim the blocked hop from missing, ambiguous, or out-of-scope ev
   }
 });
 
+test("keeps a provider denial with incomplete rule details without attributing an ingress rule", () => {
+  const { config, evidence } = vmFailoverFixture();
+  const complete = structuredClone(evidence.firewall[0]);
+  complete.insertId = "complete-rule-record";
+  evidence.firewall[0].jsonPayload.rule_details = {};
+  const observed = analyzeVmFailover(config, evidence);
+  assert.equal(observed.failure.conclusion, "unverified");
+  assert.equal(observed.failure.evidence.insertId, "original-firewall-deny");
+  assert.equal(observed.failure.evidence.rule, null);
+
+  evidence.firewall.push(complete);
+  const attributed = analyzeVmFailover(config, evidence);
+  assert.equal(attributed.failure.conclusion, "firewall_denied_before_nginx");
+  assert.equal(attributed.failure.evidence.insertId, "complete-rule-record");
+
+  const conflict = structuredClone(complete);
+  conflict.jsonPayload.rule_details.reference += "-other";
+  evidence.firewall.push(conflict);
+  assert.equal(analyzeVmFailover(config, evidence).failure.conclusion, "unverified");
+});
+
 test("keeps East start events and a successful probe without Central evidence distinct", () => {
   const { config, evidence } = vmFailoverFixture();
   const start = structuredClone(evidence.computeAudit[0]);
