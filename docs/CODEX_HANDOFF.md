@@ -393,7 +393,8 @@ Project Correlation shows an interactive application map for Cloud Run and Lab. 
 
 - The command records one internal client request and correlates native firewall, VM audit, and NGINX records. Synthetic coverage verifies a completed East stop, a matching deny before a passthrough ILB backend, and eventual Central recovery through NGINX.
 - The collector reads only the registered projects. It leaves the blocked hop unverified for proxy ILBs without a verified backend connection. A successful request with missing upstream evidence leaves Central recovery unverified.
-- The command is ready for an approved VM path trial. Dashboard integration and recurring execution are separate work. [Configuration and limits](product-architecture-and-release.md#internal-client-vm-failover-check)
+- The Correlation candidate can review a CLI report locally in the browser and display source IDs, the failed hop, and recovery validation in Central time. Imported reports remain operator-provided evidence. No server storage or recurring execution is configured. [Configuration and limits](product-architecture-and-release.md#internal-client-vm-failover-check)
+- December 15 Central read-only inventory returned no Compute Engine VM instances or forwarding rules in `signaldeck-lab-kd`. The live trial needs a permitted client and an existing non-production internal load balancer/NGINX path with the required provider logs. No resources were created or changed. [Draft PR #43](https://github.com/KalpeshDalvi/signaldeck/pull/43)
 
 **M3 durable archive acceptance:**
 - A newly ingested, authentic failed lab span creates a persistent investigation and at least one immutable evidence record.
