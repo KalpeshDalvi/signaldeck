@@ -1,0 +1,156 @@
+{
+  "review_date_central": "2026-12-17",
+  "source": "9767d3c98369d911e85dbd09f969862be80f1158",
+  "platform": "linux/amd64",
+  "local_only_images": {
+    "checkout": {
+      "manifest": "sha256:6e8bc091df70f66b5a12c24d48873b02b77cf974acb34e8a5c53a12137ec3ed1",
+      "tar_sha256": "a22962472939e393cff53d2cad14e21994d8b56da9bbf905587f3bb3d599cec5",
+      "scan_targets": 2,
+      "vulnerabilities": 0,
+      "secrets": 0
+    },
+    "inventory": {
+      "manifest": "sha256:0b6a28e777e8dba46dbad2a2659923e80f2a4178b900714be408159defaae6de",
+      "tar_sha256": "9d0a13576d2159d8ab948c973ebd16e7f2494c62c85086192f0a25c957598f58",
+      "scan_targets": 2,
+      "vulnerabilities": 0,
+      "secrets": 0
+    },
+    "dashboard": {
+      "manifest": "sha256:418c108c1aa46dd9193b942df7470de3dbf63e51731adcf4a87fe62102ca8d5c",
+      "tar_sha256": "5d51504ef449d77b306f1324e311b7cccebb957ae9ea330b37f4234d9310bf7c",
+      "scan_targets": 2,
+      "vulnerabilities": 0,
+      "secrets": 0
+    },
+    "cloud-run-ingest": {
+      "manifest": "sha256:2e7581b04c6ba2aa2b10106111282848f60367bee1f18185859dac16a3db5750",
+      "tar_sha256": "4449c6e59716b40b8934d73ed65e0748632020c3bcc984a97b8f46b395bcd726",
+      "scan_targets": 2,
+      "vulnerabilities": 0,
+      "secrets": 0
+    },
+    "cloud-run-read-api": {
+      "manifest": "sha256:642b24f9a2a503814188c9523afd3b597b103875e69cc5883bb58c4ded2466f3",
+      "tar_sha256": "0694020ab2a106bc730b3c452b08e969b978e8830e5348a9489959ee451647f9",
+      "scan_targets": 2,
+      "vulnerabilities": 0,
+      "secrets": 0
+    },
+    "cloud-run-investigator": {
+      "manifest": "sha256:f5bbd0ccfa8fe8505a0b19eb20987ff51707fdc285af24076e8c602d82ecc232",
+      "tar_sha256": "1de34535062bb33cc0b0171e82bc4db6e35c0ca3c3aa2645fbcfa8adafcd1ed9",
+      "scan_targets": 2,
+      "vulnerabilities": 0,
+      "secrets": 0
+    }
+  },
+  "scanner": "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
+  "scanner_database_updated": "2026-12-17T19:10:02.228823826Z",
+  "migrations_in_order": [
+    {
+      "file": "001_bootstrap.sql",
+      "sha256": "58f81e8eb2760a8e441381e8e5dd7fc201d81a8a965f2e1566b559a65747b434"
+    },
+    {
+      "file": "002_telemetry_retention.sql",
+      "sha256": "cc1822c823c230c9a01a7fe1b32b23cde86e1086078a56cf092de0426687d2d6"
+    },
+    {
+      "file": "003_durable_investigations.sql",
+      "sha256": "9423e863f900d0753c0c56552911dca8813da6867d565168e4e017ab6205ebd9"
+    },
+    {
+      "file": "003_archive_runtime_grants.sql",
+      "sha256": "649cb44b6c806766c00b7384d74cc9d4e8f222c8cf8f5e6e08367f9d8065d7f3"
+    },
+    {
+      "file": "004_investigator_runtime_grants.sql",
+      "sha256": "5b7af07f7cbaf40be32706165070f0f0d325d35dc35968e18eb35a6848934886"
+    },
+    {
+      "file": "005_incident_lifecycle_runtime_grants.sql",
+      "sha256": "f0e797b1ea1630d8e2c60c80821b9940988fcab0b53a6e0d5d7709d15c310b37"
+    },
+    {
+      "file": "006_investigation_acknowledgements.sql",
+      "sha256": "a9306cd7c3db22ca4f9074b2ea688ab31163e46ee872a5dea0b01f60e29f7f04"
+    },
+    {
+      "file": "007_incident_investigation_links.sql",
+      "sha256": "69b41ba99cba5fbb267260a4bd724887acfa2b1b9395a561476e371898a48177"
+    },
+    {
+      "file": "008_telemetry_retention_index.sql",
+      "sha256": "15697412316fb904a37fb57f0fb94ab45f54a0c71c1e2e08bbd1aa1acc9615ab"
+    },
+    {
+      "file": "009_workspace_telemetry_retention.sql",
+      "sha256": "05926938351892aed9d037914fb5ddf2cc4d3c43fc7372eddf745abf6a075800"
+    },
+    {
+      "file": "010_cloud_run_incident_capture.sql",
+      "sha256": "45b194919455a7b24b1f8b95623f898b6a939574598fa48ff0c2dfa0447df604"
+    },
+    {
+      "file": "011_public_endpoint_incidents.sql",
+      "sha256": "25c2eb7b015ce0ae630bc4ccb0fd481d2c7de4113f2338fef13560c482b069c0"
+    },
+    {
+      "file": "012_project_trace_ingest.sql",
+      "sha256": "e9978857676c3db6ce5ed1bab5fb572ac8dde15526b2259fad3523a9e7eb71c9"
+    },
+    {
+      "file": "013_endpoint_iap_audit_evidence.sql",
+      "sha256": "ffbbd0924631bb26542d0aba17fd84a026309fca729d751565edc9fd4429ae1a"
+    }
+  ],
+  "observed_baseline_to_recheck": {
+    "project": "signaldeck-lab-kd",
+    "region": "us-central1",
+    "revisions_at_100_percent": {
+      "signaldeck-production-kube-inventory-v1": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/dashboard@sha256:9772fa93652a124c9b7d28785a70a6647c96ad1cc886abe7e0357c70a6603d65",
+      "signaldeck-read-api-kube-inventory-v2": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/read-api@sha256:61d0293a2da605e30215c8efac18dd842ff5b4aa3c71d61f9970d9fb29f9c559",
+      "signaldeck-spacical-traces-00001-7zj": "us-central1-docker.pkg.dev/signaldeck-lab-kd/cloud-run-source-deploy/signaldeck-spacical-traces@sha256:041a4ebbfe4de846f7b58706b9d654d36d8096e57fbcac563af9e47ad721ca21",
+      "signaldeck-dashboard-interface-v1": "us-central1-docker.pkg.dev/signaldeck-lab-kd/cloud-run-source-deploy/signaldeck-dashboard@sha256:92a45e16c13c167fd421009b457c572559fb2fb1fcb5c2a65204c78c00151c4e",
+      "signaldeck-ingest-grounding-v1": "us-central1-docker.pkg.dev/signaldeck-lab-kd/cloud-run-source-deploy/signaldeck-ingest@sha256:3f6b9ef145d8f9e6976e00717dd624205495efbaccc8f856c4e28f648ae998c0"
+    },
+    "jobs": {
+      "signaldeck-cloud-run-capture": {
+        "image": "us-central1-docker.pkg.dev/signaldeck-lab-kd/cloud-run-source-deploy/signaldeck-investigator@sha256:b1f4e52019d26d3762d1307b325195da1215e348125b13437b88da0dffc6be57",
+        "command": [
+          "node",
+          "capture-cloud-run.js"
+        ],
+        "schedule_minutes": 5,
+        "timeout_seconds": 75,
+        "max_retries": 0
+      },
+      "signaldeck-endpoint-probe": {
+        "image": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/signaldeck-investigator@sha256:450817aafdf6af7e484a0916b6c5ef6eb2ad887421b633ce3829691feebef9ea",
+        "command": [
+          "node",
+          "probe-endpoint.js"
+        ],
+        "schedule_minutes": 1,
+        "timeout_seconds": 40,
+        "max_retries": 0
+      },
+      "signaldeck-investigator": {
+        "image": "us-central1-docker.pkg.dev/signaldeck-lab-kd/cloud-run-source-deploy/signaldeck-investigator@sha256:6cfca4c376bd5b9caf4990c28d481dcb135a14a5d44ee114eafa6ca9ecb1710a",
+        "command": [
+          "node",
+          "job.js"
+        ],
+        "schedule_minutes": null,
+        "timeout_seconds": 90,
+        "max_retries": 0
+      }
+    },
+    "older_revisions_for_reference_only": {
+      "signaldeck-production-trace-selection-v1": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/dashboard@sha256:8a13edfa43c4d761a5ac594150bc6e300f85eb89be89c846718cf4db58da4b64",
+      "signaldeck-read-api-endpoint-audit-v1": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/read-api@sha256:2e43b219d9bc0fcf0fe0482b14d067e487d85fdfcddd26b23e4c4930d50c3f63"
+    }
+  }
+}

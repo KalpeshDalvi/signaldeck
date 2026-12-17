@@ -59,6 +59,19 @@ test("fresh migration chain, grants, rollback, capture replay and scoped retenti
   await assert.rejects(persistCloudRunFailures(db, target, [...failures, {...failures[0], status:200}]), {code:"22023"});
   assert.equal(await persistCloudRunFailures(db, target, failures), 100);
   assert.equal(await persistCloudRunFailures(db, target, failures), 0);
+  // Measure replay on the same scoped connection after the warm-up above.
+  // Enforce round trips and correctness, not wall-clock speed on shared runners.
+  const elapsed = [];
+  for (let i = 0; i < 20; i++) {
+    let calls = 0;
+    const counted = { query(...args) { calls++; return db.query(...args); } };
+    const start = performance.now();
+    assert.equal(await persistCloudRunFailures(counted, target, failures), 0);
+    elapsed.push(performance.now() - start);
+    assert.equal(calls, 3);
+  }
+  elapsed.sort((a,b) => a-b);
+  t.diagnostic(`100 duplicate records, 3 calls each replay, n=20, p50=${elapsed[9].toFixed(2)}ms p95=${elapsed[18].toFixed(2)}ms`);
   await db.query("RESET SESSION AUTHORIZATION");
   assert.equal((await one("SELECT cleanup_workspace_telemetry('alpha', 7, 1) AS count")).count, 1);
   assert.deepEqual(await one(`SELECT (SELECT workspace_id FROM telemetry_events) AS kept,

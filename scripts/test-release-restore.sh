@@ -30,6 +30,15 @@ docker exec "$cid" pg_restore --exit-on-error -U postgres -d recovered /disposab
 after=$(fixture_sql recovered <docs/enterprise-rc1/preflight.sql)
 diff -u <(printf "%s\n" "$before") <(printf "%s\n" "$after")
 fixture_sql recovered <<'SQL'
+DO $$ BEGIN
+  IF has_any_column_privilege('signaldeck_reader','investigation_evidence','INSERT,UPDATE')
+    OR has_table_privilege('signaldeck_ingest','investigation_evidence','SELECT,UPDATE,DELETE')
+    OR has_any_column_privilege('signaldeck_cloud_run_capture','incidents','INSERT,UPDATE')
+    OR has_function_privilege('signaldeck_reader','cleanup_workspace_telemetry(text,integer,integer)','EXECUTE')
+    OR NOT has_table_privilege('signaldeck_ingest','telemetry_events','INSERT')
+    OR NOT EXISTS (SELECT FROM pg_constraint WHERE conname='investigation_evidence_same_workspace' AND convalidated)
+  THEN RAISE EXCEPTION 'Unsafe restored privileges or missing workspace constraint'; END IF;
+END $$;
 SET ROLE signaldeck_reader;
 DO $$ BEGIN IF (SELECT count(*) FROM investigation_evidence e JOIN investigations i ON i.id=e.investigation_id AND i.workspace_id=e.workspace_id WHERE e.source_event_id='fixture-only') <> 1 THEN RAISE EXCEPTION 'Missing evidence'; END IF; END $$;
 SQL

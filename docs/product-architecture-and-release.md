@@ -1,5 +1,7 @@
 # SignalDeck architecture and release gates
 
+For the December 17, 2026 release decision, use the [RC1 engineering report](enterprise-rc1/README.md) and the [current rollback inventory](enterprise-rc1/release-inventory.json). Older rollout records below are historical.
+
 ## End goal
 
 An SRE investigation platform that detects symptoms, retrieves supporting application and infrastructure evidence, explains the actual failure mechanism, identifies the initiating change when a record exists, and recommends an immediate recovery, permanent correction, and evidence-backed validation. It must distinguish **observed facts**, **working hypotheses**, **corroborated mechanisms**, and **unknown upstream intent**. A model must never automatically modify infrastructure or declare a root cause verified without independent evidence.

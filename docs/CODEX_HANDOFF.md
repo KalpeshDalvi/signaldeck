@@ -1,6 +1,13 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
-**Latest verified checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
+## 2026-12-17 Central • Enterprise pilot RC1, awaiting acceptance
+
+Start with the [engineering report](enterprise-rc1/README.md), [operator gates](enterprise-rc1/operations.md), [security boundaries](enterprise-rc1/security-review.md) and [issue checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7820854169). [Draft PR #44](https://github.com/KalpeshDalvi/signaldeck/pull/44) reconciles both stacks against main 727f93e. Application build input 9767d3c was tested locally. Check GitHub for final CI. No RC merge or production change. Earlier checkpoints below describe historical stages, including older pending approvals. Do not replay migrations, replace WIF or redeploy prior feature branches from those notes.
+
+Keep AI and automated remediation off. Next gates are effective live grants and scope checks, signed artifacts and reviewed promotion, authorized controlled recovery and identity drills, dedicated network access and an existing Shared VPC test environment. Never imply the local VM evidence review created a production investigation. Keep deployment, PCI review and client authorization separate.
+
+
+**Historical checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
 
 ## 2026-12-02 Central cross-layer RCA checkpoint
 
