@@ -14,6 +14,7 @@ on:
       - "cloud-run-investigator/**"
       - "incident-lab/**"
       - "cloud-sql/migrations/**"
+      - "docs/enterprise-rc1/preflight.sql"
       - "package.json"
       - "package-lock.json"
       - "Dockerfile"
@@ -33,6 +34,7 @@ on:
       - "cloud-run-investigator/**"
       - "incident-lab/**"
       - "cloud-sql/migrations/**"
+      - "docs/enterprise-rc1/preflight.sql"
       - "scripts/**"
       - "package.json"
       - "package-lock.json"
@@ -182,6 +184,8 @@ jobs:
         env:
           TEST_MIGRATION_DATABASE_URL: postgresql://postgres:ci-migration-password@127.0.0.1:5432/signaldeck
         run: node --test scripts/test-release-postgres.mjs
+      - name: Restore a synthetic archive into a separate database and compare grants
+        run: bash scripts/test-release-restore.sh
 
   mvp-browser:
     runs-on: ubuntu-latest
