@@ -93,6 +93,7 @@ data:
             action: upsert
       batch:
         send_batch_size: 256
+        send_batch_max_size: 500  # Match the receiver record limit during bursts.
         timeout: 5s
 
     exporters:

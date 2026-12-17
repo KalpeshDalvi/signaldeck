@@ -215,6 +215,8 @@ try {
   else if (args[0] === "--analyze-incident" && args.length === 2) await analyzeSingleIncident(args[1]);
   else throw new Error("usage: job.js [--check <namespace> <deployment> <observed-at> | --analyze-incident <uuid>]");
 }catch(error){
-  console.error("signaldeck_investigator_failed",error?.message??"unknown");
+  const reason = /^(?:unsupported_ai_claim|unsupported_ai_citation|app_incident_not_eligible|ai_analysis_disabled|invalid_runtime_check_scope|invalid_scope|gke_audit_http_\d{3}|vertex_ai_http_\d{3})$/.test(error?.message)
+    ? error.message : error?.code ?? error?.name ?? "unknown";
+  console.error("signaldeck_investigator_failed", reason);
   process.exitCode=1;
 }finally{await pool.end()}

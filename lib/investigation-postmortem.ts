@@ -8,7 +8,7 @@ function value(text: string | null, fallback: string) {
     .replace(/[\\`*_\[\]{}<>|!~#]/g, "\\$&");
 }
 
-export function investigationPostmortem(record: ArchivedInvestigation, evidence: ArchivedEvidence[]) {
+export function investigationPostmortem(record: ArchivedInvestigation, evidence: ArchivedEvidence[], truncated?: boolean) {
   const field = (label: string, text: string | null, fallback = "Pending investigation") =>
     `- **${label}** — ${value(text, fallback)}`;
   return [
@@ -36,7 +36,8 @@ export function investigationPostmortem(record: ArchivedInvestigation, evidence:
       const captured = formatCentralDateTime(item.captured_at);
       return `- ${value(when, "Unknown observation time")} · ${value(item.source_type, "Evidence")} · ${value(item.summary, "No summary")} · Source ID ${value(item.source_event_id, "Unknown")} · Captured ${value(captured, "Unknown")}`;
     }) : ["No preserved source records were returned."]),
-    ...(evidence.length === 200 ? ["", "The archive response reached its 200-record limit."] : []),
+    ...(truncated ? ["", "Partial timeline. Only the first 200 records are included. Later evidence is omitted."]
+      : truncated === undefined && evidence.length === 200 ? ["", "The archive response reached its 200-record limit."] : []),
     "",
   ].join("\n");
 }

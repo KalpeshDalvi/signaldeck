@@ -105,6 +105,15 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
     assert.equal(ready.status, 200);
     assert.deepEqual(await ready.json(), { status: "ready", archive_enabled: true });
 
+    const invalid = await fetch(ingest.origin + "/v1/traces", {
+      method: "POST", headers, body: "private-parse-marker{",
+    });
+    assert.equal(invalid.status, 400);
+    assert.doesNotMatch(await invalid.text(), /private-parse-marker/);
+    await delay(30);
+    assert.match(ingest.errors(), /ingest_error invalid_json/);
+    assert.doesNotMatch(ingest.errors(), /private-parse-marker/);
+
     const postTrace = async ({ body }) => {
       const response = await fetch(`${ingest.origin}/v1/traces`, {
         method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body,
@@ -250,6 +259,17 @@ test("OTLP persists durable evidence with the documented ingest and reader grant
     await assert.rejects(admin.query(`INSERT INTO public.investigation_evidence
       (workspace_id, investigation_id, source_type, source_event_id, summary)
       VALUES ('other', $1, 'trace', 'cross-tenant', 'invalid')`, [investigation.id]), { code: "23503" });
+    const addEvidence = count => admin.query(`
+      INSERT INTO investigation_evidence(workspace_id, investigation_id, source_type, source_event_id, source_event_at)
+      SELECT 'default', $1, 'trace', 'extra-' || i, now() + i * interval '1 second'
+      FROM generate_series(1, $2::int) i ON CONFLICT DO NOTHING`, [investigation.id, count]);
+    for (const count of [199, 200]) {
+      await addEvidence(count);
+      const page = await (await fetch(reader.origin + detailPath, { headers })).json();
+      assert.equal(page.evidence.length, 200);
+      assert.equal(page.evidence_truncated, count === 200);
+      assert.equal(page.evidence[0].id, evidence[0].id);
+    }
     const otherReader = await startService(t, "cloud-run-read-api/server.js", 18081, {
       ...readerEnv, SIGNALDECK_WORKSPACE_ID: "other",
     });

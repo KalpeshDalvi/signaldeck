@@ -11,7 +11,7 @@ from opentelemetry.exporter.otlp.proto.common._internal._log_encoder import enco
 from opentelemetry.instrumentation.flask import FlaskInstrumentor
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import InMemoryLogExporter, SimpleLogRecordProcessor
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -30,7 +30,7 @@ class CheckoutResponseEvidenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.span_exporter = InMemorySpanExporter()
-        cls.log_exporter = InMemoryLogExporter()
+        cls.log_exporter = InMemoryLogRecordExporter()
         tracer = TracerProvider()
         tracer.add_span_processor(SimpleSpanProcessor(cls.span_exporter))
         logger = LoggerProvider(resource=Resource.create({"service.name": "checkout"}))

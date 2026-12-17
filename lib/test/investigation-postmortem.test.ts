@@ -33,3 +33,10 @@ test("postmortem retains confidence and the original source ID with Central time
   assert.ok(!draft.includes("<script>"));
   assert.ok(!draft.includes("private raw details"));
 });
+
+test("draft distinguishes truncated, complete and legacy responses at the archive limit", () => {
+  const rows = Array(200).fill(evidence);
+  assert.match(investigationPostmortem(record, rows, true), /Later evidence is omitted/);
+  assert.doesNotMatch(investigationPostmortem(record, rows, false), /omitted|record limit/);
+  assert.match(investigationPostmortem(record, rows), /200-record limit/);
+});

@@ -104,6 +104,10 @@ export default async function SavedInvestigationPage({ params, searchParams }: {
           {validation && <div><h3>How to validate</h3><p>{validation}</p></div>}
         </section>
       </div>
+      {result.data.evidence_truncated === true
+        ? <p role="status" className="pill warning">Partial timeline · Showing the first 200 records. Later evidence is omitted.</p>
+        : result.data.evidence_truncated === undefined && evidence.length === 200
+          ? <p role="status">The timeline reached its 200-record limit. Later evidence may be missing.</p> : null}
       <InvestigationEvidencePath steps={investigationSteps(record, evidence)} evidence={evidence}>
         <details className="panel investigation-technical">
           <summary>Technical findings</summary>

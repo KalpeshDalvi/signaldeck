@@ -264,8 +264,9 @@ const server = http.createServer(async (req,res)=>{
       if (status === 503) console.error("project_trace_ingest_unavailable", err?.code ?? err?.name);
       return json(res,status,{error:status === 413 ? "request_too_large" : status === 400 ? "invalid_trace_batch" : "ingest_unavailable"});
     }
-    if (networkScope) console.error("network_evidence_ingest_error", err?.code ?? err?.name);
-    else console.error(err);
+    // Database details and JSON parse errors can contain telemetry or credentials.
+    console.error(networkScope ? "network_evidence_ingest_error" : "ingest_error",
+      err instanceof SyntaxError ? "invalid_json" : err?.code ?? err?.name);
     return json(res,err?.status??(err instanceof SyntaxError?400:503),{error:err?.status===413?"request_too_large":err instanceof SyntaxError?"invalid_json":"ingest_unavailable"});
   }
 });

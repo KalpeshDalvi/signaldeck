@@ -94,7 +94,7 @@ export function listProjectAvailability(scope: string) {
 
 export async function getProjectInvestigation(scope: string, id: string) {
   if (!idPattern.test(id)) return { status: "not_found", data: null } as const;
-  return read<{ investigation: ArchivedInvestigation; evidence: ArchivedEvidence[] }>(`/v1/project-investigations/${id}`, scope);
+  return read<{ investigation: ArchivedInvestigation; evidence: ArchivedEvidence[]; evidence_truncated?: boolean }>(`/v1/project-investigations/${id}`, scope);
 }
 
 export { projectInvestigationHref } from "./project-history-links";

@@ -209,9 +209,9 @@ async function readProjectArchive(url, req, res) {
             )) END AS payload
      FROM public.investigation_evidence
      WHERE workspace_id = $1 AND investigation_id = $2
-     ORDER BY source_event_at ASC NULLS LAST, id ASC LIMIT 200`, [scope, id]
+     ORDER BY source_event_at ASC NULLS LAST, id ASC LIMIT 201`, [scope, id]
   );
-  return send(res, 200, { workspace_id: scope, investigation: result.rows[0], evidence: evidence.rows });
+  return send(res, 200, { workspace_id: scope, investigation: result.rows[0], evidence: evidence.rows.slice(0, 200), evidence_truncated: evidence.rows.length > 200 });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -504,10 +504,10 @@ const server = http.createServer(async (req, res) => {
                 resource_name,summary,payload
          FROM public.investigation_evidence
          WHERE workspace_id = $1 AND investigation_id = $2::uuid
-         ORDER BY source_event_at ASC NULLS LAST, id ASC LIMIT 200`,
+         ORDER BY source_event_at ASC NULLS LAST, id ASC LIMIT 201`,
         [workspace, id]
       );
-      return send(res, 200, { investigation: found.rows[0], evidence: evidence.rows });
+      return send(res, 200, { investigation: found.rows[0], evidence: evidence.rows.slice(0, 200), evidence_truncated: evidence.rows.length > 200 });
     }
     if (url.pathname === "/v1/summary") {
       const result = await pool.query(
@@ -522,7 +522,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "not_found" });
   } catch (error) {
-    console.error("read_api_error", error?.message);
+    console.error("read_api_error", error?.code ?? error?.name);
     return send(res, 503, { error: "read_unavailable" });
   }
 });
