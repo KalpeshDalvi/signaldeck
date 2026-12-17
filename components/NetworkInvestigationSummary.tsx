@@ -10,6 +10,7 @@ export function NetworkInvestigationSummary({ finding, service, dependency, envi
 }) {
   const policySupported = finding.conclusion === "policy_corroborated";
   const comparison = finding.networkComparison;
+  const sharedVpc = finding.sharedVpc;
   return (
     <article className="panel rca-summary" aria-labelledby="network-investigation-title">
       <div className="panel-title">
@@ -20,6 +21,11 @@ export function NetworkInvestigationSummary({ finding, service, dependency, envi
       <p className="rca-summary-lead">{comparison
         ? "The firewall blocked the request because it came from the Pod’s IP address."
         : "The destination firewall denied the failed TCP connection from the Pod IP."}</p>
+      {sharedVpc && <p className="rca-summary-change">
+        <strong>Shared VPC path</strong>{" "}
+        <code>{sharedVpc.workloadProject}</code> → <code>{sharedVpc.hostProject}/{sharedVpc.network}</code> →{" "}
+        <code>{sharedVpc.destinationProject}</code>
+      </p>}
       <dl className="rca-summary-findings">
         <div>
           <dt>Why it happened</dt>

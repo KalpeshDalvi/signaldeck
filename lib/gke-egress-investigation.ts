@@ -4,6 +4,7 @@ import type { TelemetryRecord } from "./telemetry";
 
 const WINDOW_MS = 5 * 60_000;
 const FLOW_WINDOW_MS = 10_000;
+const sharedVpcKeys = ["gcp.gke.workload_project", "gcp.network.host_project", "gcp.network.name", "gcp.network.destination_project"];
 
 type Observation = TelemetryRecord & { id: string };
 type Flow = { source: string; sourcePort: number; destination: string; destinationPort: number };
@@ -60,9 +61,21 @@ function near(a: TelemetryRecord, b: TelemetryRecord, window: number) {
   return Math.abs(Date.parse(a.observed_at) - Date.parse(b.observed_at)) <= window;
 }
 
+function sameSharedVpc(a: Observation, b: Observation) {
+  return sharedVpcKeys.every(key => a.attributes[key] === b.attributes[key]);
+}
+
+function sharedVpc(record: Observation): RootCauseInvestigation["sharedVpc"] {
+  const [workloadProject, hostProject, network, destinationProject] = sharedVpcKeys.map(key => record.attributes[key]);
+  if (typeof workloadProject === "string" && typeof hostProject === "string" &&
+      typeof network === "string" && typeof destinationProject === "string") {
+    return { workloadProject, hostProject, network, destinationProject };
+  }
+}
+
 function firewallDecision(decisions: Observation[], probe: Observation, tuple: Flow, verdict: string) {
   const matching = decisions.filter(decision => {
-    if (!sameNode(probe, decision) || !near(probe, decision, FLOW_WINDOW_MS)) return false;
+    if (!sameNode(probe, decision) || !sameSharedVpc(probe, decision) || !near(probe, decision, FLOW_WINDOW_MS)) return false;
     const candidate = flow(decision);
     return candidate?.source === tuple.source && candidate.sourcePort === tuple.sourcePort &&
       candidate.destination === tuple.destination && candidate.destinationPort === tuple.destinationPort;
@@ -70,7 +83,8 @@ function firewallDecision(decisions: Observation[], probe: Observation, tuple: F
   const first = matching[0];
   return first && matching.every(record => record.attributes["network.firewall.verdict"] === verdict &&
     firewallRule(record) === firewallRule(first) &&
-    record.attributes["network.firewall.allowed_source_cidr"] === first.attributes["network.firewall.allowed_source_cidr"])
+    (verdict === "DENY" ||
+      record.attributes["network.firewall.allowed_source_cidr"] === first.attributes["network.firewall.allowed_source_cidr"]))
     ? first : null;
 }
 
@@ -110,12 +124,13 @@ export function investigateGkeEgress(
 
     const denied = firewallDecision(decisions, failed, failedFlow, "DENY");
     if (!denied) continue;
-    const cidr = denied.attributes["network.firewall.allowed_source_cidr"];
-    if (cidr === undefined && firewallRule(denied) && !deniedFlow) {
+    const legacyDenyRange = denied.attributes["network.firewall.allowed_source_cidr"];
+    if (legacyDenyRange === undefined && firewallRule(denied) && !deniedFlow) {
       const endpoint = `${failedFlow.destination}:${failedFlow.destinationPort}`;
       deniedFlow = {
         source: "Network observations",
         conclusion: "firewall_denied",
+        sharedVpc: sharedVpc(denied),
         initiatingChange: "Unverified",
         cause: "Destination firewall denied Pod traffic",
         mechanism: `The failed dependency connection to ${endpoint} reached the destination firewall from Pod IP ${pod}. The firewall denied that TCP flow.`,
@@ -131,20 +146,20 @@ export function investigateGkeEgress(
         limitations: "The node-source control, effective masquerading policy and initiating change remain unverified.",
       };
     }
-    if (typeof cidr !== "string" || contains(cidr, pod) !== false || contains(cidr, node) !== true) continue;
-
     for (const control of probes) {
       const elapsed = Date.parse(control.observed_at) - Date.parse(failed.observed_at);
       if (control.attributes["network.probe.result"] !== "connected" ||
           !(elapsed > 0 && elapsed <= WINDOW_MS) || !control.trace_id || control.trace_id === failed.trace_id ||
-          control.service_name !== failed.service_name || !sameNode(failed, control) ||
+          control.service_name !== failed.service_name || !sameNode(failed, control) || !sameSharedVpc(failed, control) ||
           control.attributes["k8s.pod.uid"] !== podUid ||
           control.attributes["k8s.pod.ip"] !== pod || control.attributes["k8s.node.ip"] !== node) continue;
       const controlFlow = flow(control);
       if (!controlFlow || controlFlow.source !== node ||
           controlFlow.destination !== failedFlow.destination || controlFlow.destinationPort !== failedFlow.destinationPort) continue;
       const allowed = firewallDecision(decisions, control, controlFlow, "ALLOW");
-      if (!allowed || allowed.attributes["network.firewall.allowed_source_cidr"] !== cidr) continue;
+      const cidr = allowed?.attributes["network.firewall.allowed_source_cidr"];
+      if (!allowed || typeof cidr !== "string" || contains(cidr, pod) !== false || contains(cidr, node) !== true ||
+          (legacyDenyRange !== undefined && legacyDenyRange !== cidr)) continue;
       const controlSpan = records.find(trace => trace.signal_type === "trace" && trace.trace_id === control.trace_id &&
         trace.span_id === control.span_id && trace.service_name === control.service_name &&
         sameWorkspaceAndEnvironment(trace, control) && near(trace, control, FLOW_WINDOW_MS) &&
@@ -204,6 +219,7 @@ export function investigateGkeEgress(
       return {
         source: "Network observations",
         conclusion: configurationFinding ? "policy_corroborated" : "firewall_mismatch",
+        sharedVpc: sharedVpc(denied),
         initiatingChange: "Unverified",
         applicationControlPassed: applicationRecovered,
         networkComparison: {

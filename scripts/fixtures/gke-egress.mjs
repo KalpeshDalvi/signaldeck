@@ -3,7 +3,11 @@ import { randomBytes } from "node:crypto";
 const source = "10.52.4.17";
 const node = "10.10.0.14";
 const destination = "198.51.100.23";
-const scope = { "k8s.cluster.uid": "fixture-cluster", "k8s.node.name": "fixture-node" };
+const scope = {
+  "k8s.cluster.uid": "fixture-cluster",
+  "k8s.namespace.name": "fixture-namespace",
+  "k8s.node.name": "fixture-node",
+};
 const endpoint = { "network.transport": "tcp", "destination.address": destination, "destination.port": 443 };
 const attribute = (key, value) => ({
   key, value: typeof value === "number" ? { intValue: String(value) }
@@ -85,7 +89,7 @@ export function rawGkeEgressFixture() {
     return {
       traceId: probe.traceId, spanId: probe.spanId, at: toIso(probe.timeUnixNano),
       cluster: value("k8s.cluster.uid"), node: value("k8s.node.name"), podUid: value("k8s.pod.uid"),
-      namespace: "fixture-namespace", service: "checkout", environment: "lab",
+      namespace: value("k8s.namespace.name"), service: "checkout", environment: "lab",
       podIp: value("k8s.pod.ip"), nodeIp: value("k8s.node.ip"),
       sourcePort: Number(value("source.port")), destIp: value("destination.address"),
       destPort: Number(value("destination.port")), result: value("network.probe.result"),
@@ -116,4 +120,17 @@ export function rawGkeEgressFixture() {
       spec: { action: "NoSNAT", destinations: [{ cidr: "198.51.100.23/32" }] },
     }] },
   };
+}
+
+export function sharedVpcEgressFixture() {
+  const fixture = rawGkeEgressFixture();
+  const vpc = { project: "fixture-network-host", name: "shared-services", subnet: "database-subnet" };
+  fixture.attempts.workload = { project: "fixture-workload", location: "us-central1", cluster: "gke-services" };
+  fixture.attempts.receiver.project = "fixture-data";
+  for (const entry of fixture.entries) {
+    entry.logName = `projects/${vpc.project}/logs/compute.googleapis.com%2Ffirewall`;
+    entry.jsonPayload.instance.project_id = fixture.attempts.receiver.project;
+    entry.jsonPayload.vpc = { project_id: vpc.project, vpc_name: vpc.name, subnetwork_name: vpc.subnet };
+  }
+  return { ...fixture, vpc };
 }

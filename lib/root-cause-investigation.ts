@@ -28,6 +28,7 @@ export type RootCauseInvestigation = {
   initiatingChange?: "Unverified";
   applicationControlPassed?: boolean;
   networkComparison?: NetworkComparison;
+  sharedVpc?: { workloadProject: string; hostProject: string; network: string; destinationProject: string };
   cause: string;
   mechanism: string;
   recovery: string;
