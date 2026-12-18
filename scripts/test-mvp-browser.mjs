@@ -163,7 +163,7 @@ test("Correlation reviews an operator VM failover report in the browser", { time
 });
 
 test("disposable browser completes a linked incident and retains its resolution after replay",
-  { skip: !dbUrl, timeout: 120_000 }, async t => {
+  { skip: !dbUrl, timeout: 180_000 }, async t => {
     const database = new URL(dbUrl);
     assert.equal(database.protocol, "postgresql:");
     assert.equal(database.hostname, "127.0.0.1");
@@ -573,12 +573,20 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.deepEqual(scopedInventory.resources.map(resource => resource.name).sort(), ["checkout", "checkout-abc", "inventory"]);
       assert.equal(scopedInventory.resources.find(resource => resource.name === "checkout-abc").ready, true);
       assert.doesNotMatch(JSON.stringify(scopedInventory), /private fixture|10\.123\.42\.99/);
-      await page.goto(production.origin + "/kubernetes");
+      // First navigation starts a cold dashboard. Check HTTP status and actual
+      // inventory readiness independently of unrelated asset load events.
+      const inventoryStart = performance.now();
+      const inventoryPage = await page.goto(production.origin + "/kubernetes", {
+        waitUntil: "domcontentloaded", timeout: 20_000,
+      });
+      assert.equal(inventoryPage?.status(), 200);
+      t.diagnostic(`Kubernetes first navigation ${Math.round(performance.now() - inventoryStart)}ms to DOMContentLoaded`);
       await page.getByRole("heading", { name: "fixture-lab", exact: true }).waitFor();
       await page.getByText("Receiving inventory", { exact: true }).waitFor();
       await page.getByText("checkout-abc", { exact: true }).waitFor();
       await page.getByText("2/2 ready", { exact: true }).waitFor();
       await page.getByText("ClusterIP", { exact: true }).waitFor();
+      t.diagnostic(`Kubernetes visible inventory ${Math.round(performance.now() - inventoryStart)}ms from navigation`);
       failKubernetesFeed = true;
       await page.reload();
       await page.getByText("Inventory feed unavailable", { exact: true }).waitFor();

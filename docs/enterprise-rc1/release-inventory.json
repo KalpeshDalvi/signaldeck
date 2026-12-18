@@ -162,7 +162,7 @@
   },
   "collector_baseline_comparison": {
     "registry_image_for_observed_tag": "otel/opentelemetry-collector-contrib:0.132.0@sha256:e0f565815b2b8e78eb9fdbb80f6190c921ab323aaa8ccceab3255c6d4225f4af",
-    "presumed_live_digest": false,
+    "pod_image_id_matched_on": "2026-12-18",
     "platform": "linux/amd64",
     "vulnerabilities": {
       "critical": 7,
