@@ -25,6 +25,10 @@ test("the project receiver accepts only a dedicated source configuration", () =>
   };
   assert.deepEqual(configuredTraceSource(env, "spacical-production"),
     { workspace: "spacical-production", service: "spacical-interiors", environment: "production" });
+  assert.equal(configuredTraceSource({}, "default"), null);
+  for (const mode of [undefined, "", "project-trace"]) {
+    assert.throws(() => configuredTraceSource({ ...env, SIGNALDECK_INGEST_MODE: mode }, "app"), /trace mode/);
+  }
   assert.throws(() => configuredTraceSource(env, "default"));
   assert.throws(() => configuredTraceSource({ ...env, SIGNALDECK_ARCHIVE_ENABLED: "true" }, "spacical-production"));
 });

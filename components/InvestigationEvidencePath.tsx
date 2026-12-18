@@ -14,6 +14,8 @@ const sourceLabels: Record<string, string> = {
   audit_log: "Audit record",
   deployment: "Deployment record",
   cloud_run_request: "Cloud Run request",
+  cloud_run_audit: "Cloud Run audit record",
+  deployment_change: "Deployment record",
   endpoint_probe: "Public endpoint check",
 };
 

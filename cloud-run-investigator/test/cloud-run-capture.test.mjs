@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { captureWindow, cloudRunCaptureTarget, normalizeCloudRunFailure, readCloudRunFailures } from "../cloud-run-capture.js";
+import { captureWindow, cloudRunCaptureTarget, normalizeCloudRunFailure, persistCloudRunFailures, readCloudRunFailures } from "../cloud-run-capture.js";
 
 const env = {
   SIGNALDECK_WORKSPACE_ID: "spacical-production",
@@ -60,4 +60,30 @@ test("capture walks scoped pages, deduplicates evidence, and fails on a repeated
   await assert.rejects(readCloudRunFailures(target, window, {
     token: "fixture", fetcher: async () => Response.json({ nextPageToken: "same" }),
   }), /repeated a page token/);
+});
+
+test("capture batches 100 records at a time, preserves order and rolls back a later failure", async () => {
+  const calls = [];
+  const client = { async query(sql, args) {
+    if (!args) { calls.push(sql); return; }
+    assert.deepEqual(args.slice(0, 4), [target.workspace, target.project, target.region, target.service]);
+    const rows = JSON.parse(args[4]);
+    calls.push(rows.length);
+    assert.equal(args[4].includes("private-marker"), false);
+    if (rows.length < 100) throw new Error("last batch unavailable");
+    return { rows: rows.map((row, index) => {
+      assert.equal(row[1], String(index));
+      assert.equal(row[2], timestamp);
+      return { captured: index % 2 === 0 };
+    }) };
+  } };
+  const failures = Array.from({ length: 101 }, (_, i) => ({
+    ...normalizeCloudRunFailure(entry, target, window), insertId: String(i), extra: "private-marker"
+  }));
+  assert.equal(await persistCloudRunFailures(client, target, []), 0);
+  assert.deepEqual(calls, []);
+  assert.equal(await persistCloudRunFailures(client, target, failures.slice(0, 100)), 50);
+  assert.deepEqual(calls.splice(0), ["BEGIN", 100, "COMMIT"]);
+  await assert.rejects(persistCloudRunFailures(client, target, failures), /last batch unavailable/);
+  assert.deepEqual(calls, ["BEGIN", 100, 1, "ROLLBACK"]);
 });

@@ -93,6 +93,7 @@ data:
             action: upsert
       batch:
         send_batch_size: 256
+        send_batch_max_size: 500  # Match the receiver record limit during bursts.
         timeout: 5s
 
     exporters:
@@ -150,7 +151,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: collector
-          image: otel/opentelemetry-collector-contrib:0.132.0
+          image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
           args: ["--config=/conf/collector.yaml"]
           env:
             - name: SIGNALDECK_INGESTION_KEY
@@ -159,7 +160,10 @@ spec:
                   name: signaldeck-ingestion
                   key: ingestion-key
             - name: SIGNALDECK_OTLP_ENDPOINT
-              value: https://signaldeck-mauve.vercel.app/api/otel
+              valueFrom:
+                secretKeyRef:
+                  name: signaldeck-ingestion
+                  key: otlp-endpoint
           ports:
             - name: otlp-grpc
               containerPort: 4317

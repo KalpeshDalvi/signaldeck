@@ -15,13 +15,13 @@ metadata:
   name: signaldeck-collector
 rules:
   - apiGroups: [""]
-    resources: ["events", "namespaces", "nodes", "pods", "services"]
+    resources: ["pods", "namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
-    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["batch"]
-    resources: ["jobs", "cronjobs"]
+    resources: ["deployments"]
     verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -71,7 +71,7 @@ data:
       resource:
         attributes:
           - key: signaldeck.workspace.id
-            value: billpay
+            value: REPLACE_WORKSPACE_ID
             action: upsert
           - key: deployment.environment
             value: dev
@@ -87,14 +87,16 @@ data:
             action: upsert
       batch:
         send_batch_size: 256
+        send_batch_max_size: 500
         timeout: 5s
 
     exporters:
       otlphttp/signaldeck:
-        endpoint: https://signaldeck-mauve.vercel.app/api/otel
+        endpoint: ${env:SIGNALDECK_OTLP_ENDPOINT}
+        encoding: json
         headers:
           Authorization: Bearer ${env:SIGNALDECK_INGESTION_KEY}
-        compression: gzip
+        compression: none
         timeout: 20s
         retry_on_failure:
           enabled: true
@@ -143,7 +145,7 @@ spec:
       serviceAccountName: signaldeck-collector
       containers:
         - name: collector
-          image: otel/opentelemetry-collector-contrib:0.132.0
+          image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
           args: ["--config=/conf/collector.yaml"]
           env:
             - name: SIGNALDECK_INGESTION_KEY
@@ -151,6 +153,11 @@ spec:
                 secretKeyRef:
                   name: signaldeck-ingestion
                   key: ingestion-key
+            - name: SIGNALDECK_OTLP_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: signaldeck-ingestion
+                  key: otlp-endpoint
           ports:
             - name: otlp-grpc
               containerPort: 4317
@@ -158,6 +165,14 @@ spec:
               containerPort: 4318
             - name: health
               containerPort: 13133
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
           readinessProbe:
             httpGet:
               path: /

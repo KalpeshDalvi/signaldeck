@@ -1,6 +1,27 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
-**Latest verified checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
+## 2026-12-17 Central • Enterprise pilot RC1, awaiting acceptance
+
+Start with the [engineering report](enterprise-rc1/README.md), [operator gates](enterprise-rc1/operations.md), [security boundaries](enterprise-rc1/security-review.md) and [issue checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7820854169). [Draft PR #44](https://github.com/KalpeshDalvi/signaldeck/pull/44) reconciles both stacks against main 727f93e. Application build input 9767d3c was tested locally. Check GitHub for final CI. No RC merge or production change. Earlier checkpoints below describe historical stages, including older pending approvals. Do not replay migrations, replace WIF or redeploy prior feature branches from those notes.
+
+The RC collector is separately pinned at 0.167.0 and needs both endpoint and credential keys in the approved Secret. The older Vercel target is removed. Never apply the manifests before verifying prerequisites, credential history, workload authorization and the rollback baseline. [Collector checks](live-gke-integration.md)
+
+Keep AI and automated remediation off. Next gates are effective live grants and scope checks, signed artifacts and reviewed promotion, authorized controlled recovery and identity drills, dedicated network access and an existing Shared VPC test environment. Never imply the local VM evidence review created a production investigation. Keep deployment, PCI review and client authorization separate.
+
+
+**Historical checkpoint:** 2026-11-26 Central. The internal pilot release serves the signed-in dashboard with incident history, shared in-app alerts, durable evidence and draft postmortems. The checkout SDK batch tuning is live. Section 5 records release checks, latency measurements, and rollback targets. Reverify live state before changing infrastructure.
+
+## 2026-12-02 Central cross-layer RCA checkpoint
+
+**Verified live evidence, read-only.** Replaying the new Cloud Logging query with the operator's existing read access matched the Spacical Interiors Cloud Run Admin Activity record at 2026-12-01 10:52:18.380902 PM CST. The external probe observed the IAP OAuth 502 at 10:53:44.026 PM CST. The query response included the original entry ID, timestamp and resource labels. The audit entry recorded a successful service update enabling IAP. A separate request-log query between the update and recovery returned three HTTP 200 records with trace references. The same bounded query for container logs with ERROR severity returned zero records. These observations explain the need for a public-edge signal. Attribution of the initiating change and actor remains unverified. [Original incident timing](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7335559882)
+
+**Implemented as a release candidate.** The endpoint job can add the matching audit record to the durable RCA after saving its probe result. Migration 013 restricts enrichment to registered endpoint scopes and the existing procedure-only role. The change remains reviewable by original source ID. This candidate is limited to the recorded Cloud Run v1 operation and a 15-minute preceding window. [Release and rollback procedure](product-architecture-and-release.md#candidate-cloud-run-iap-change-evidence)
+
+**Verified locally.** The standalone build and disposable PostgreSQL browser scenario passed. The browser exercised incident creation, a delayed audit result, concurrent replay, original source display, unchanged attribution, scope rejection and recovery. Unit tests cover ambiguous and out-of-scope source records.
+
+**Release pending.** The scoped Cloud Logging view, view-level access, migration 013 and Cloud Run revisions require explicit approval. Runtime verification needs a scoped historical read and an authorized incident. Keep Vertex AI disabled.
+
+**Next coverage gaps.** Connect Spacical container error logs through the existing scoped reader capability and verify exact request and trace joins. For the GKE masquerading case, use the dedicated evidence credential and an approved isolated drill to validate real pod, firewall and incident-time policy evidence. Review passive network evidence separately when a node-side control is unavailable.
 
 ## 2026-11-30 Central production archive checkpoint
 
@@ -326,7 +347,82 @@ For the live drill, stage the candidate dashboard behind the existing IAP and le
 - Project Overview prioritizes active incidents by severity and keeps recent resolutions visible below them. The service panels show timestamps and coverage for Cloud Run request logs, application traces and configured public probes. Coverage describes the available sample.
 - Saved incident detail leads with the observed finding and recovery guidance. Its evidence path opens the preserved source records and carries the selected service and a bounded incident window into Cloud Run request logs and application traces. An unverified initiating change remains labeled separately. The reader adds scoped query support using existing grants. Promotion of the reader and dashboard requires explicit approval. Pilot detection timing is tracked separately in issue #7.
 
+### 2026-12-02 Central application and network evidence candidates
+
+**Application signal implemented and locally verified.** [Spacical PR #6](https://github.com/KalpeshDalvi/spacical-interiors/pull/6) emits opt-in structured logs for recorded failed server and dependency spans. An isolated build of the real app returned 200 on the homepage and 503 on a local-only drill route. Both emitted errors matched exact exported span IDs for the 503 request. SignalDeck joins scoped Cloud Run request and container logs to exact application spans and opens the matching waterfall. Request matching also requires the same revision and a unique result. The reader keeps only safe fields and source identifiers. Coverage follows the configured sampling rate and server instrumentation.
+
+**GKE evidence implemented.** An exact failed dependency span, instrumented Pod attempt and destination ingress denial can establish a firewall block from a single observed flow. The report cites the original provider record and leaves the effective GKE setting, initiating change and recovery unverified. The existing comparative path still requires the node-source control and matching incident-time policy to establish IP masquerading. The read-only lab snapshot succeeded. No isolated Compute Engine receiver or recent firewall log was visible in the lab project, so live fault and recovery verification remain pending.
+
+**Verified locally.** The disposable PostgreSQL and Chromium scenario showed the matched Cloud Run request, original log source and exact span. It opened the scoped trace waterfall. The same run ingested the GKE passive fixture through the dedicated route, displayed the correct verified boundary, and preserved the existing paired diagnoses. The replay and normalization tests passed.
+
+**Release pending.** The application preview, dedicated container log view and dashboard revisions require explicit approval. This candidate needs no shared migration. The GKE test needs approved isolated target, firewall logging and scoped network evidence submission. Preserve existing application revisions and authorized workloads. Keep Vertex AI disabled. [Procedures](product-architecture-and-release.md#cloud-run-application-log-and-trace-correlation)
+
+### Application and GKE runtime verification · December 2, 2026 Central
+
+- The signed-in production dashboard now routes all traffic to `signaldeck-production-cross-layer-v1`, built from `aa78bc4`. The only environment change is a Spacical-only Cloud Logging stderr view. The view grants access solely to the dashboard runtime identity. IAP remained enabled. Traffic rollback is `signaldeck-production-incident-workspace-v1`.
+- A zero-traffic Spacical preview returned HTTP 200 on its homepage and HTTP 503 on the temporary drill route. One native Cloud Run request record and two structured stderr records shared the exact trace. The signed-in canonical dashboard matched both original log IDs to the failed request and exported span IDs, and opened the scoped waterfall. The preview tag was removed. The public homepage returned HTTP 200 with all app traffic on the existing revision. Customer-traffic activation of the structured log producer is still pending. [Drill evidence in production Logs](https://signaldeck-production-295916870482.us-central1.run.app/logs?project=gcp-signaldeck-lab-kd&service=spacical-interiors&at=2026-12-02T19%3A41%3A20.331Z)
+- The isolated Autopilot drill recorded a real Pod-sourced deny at 1:45:20 PM CST and a node-sourced allow with HTTP 200 from the same Pod and destination at 1:46:55 PM CST. The original firewall entry IDs are `1d4q6b8f33wr4f` and `12wju6mfsjpfh4`. The temporary NoSNAT comparison changed the disposition of the single disposable destination and the original GKE policy was restored. SignalDeck replayed the live records through its dedicated evidence route, disposable PostgreSQL, and the browser RCA to verify the mechanism and recovery. Live tenant ingest and archive were outside the isolated replay.
+- Native firewall records use `instance.vm_name`. PR #35 now queries and parses that field, accepts earlier fixtures that use `instance_name`, and rejects conflicting names. [Provider record format](https://docs.cloud.google.com/firewall/docs/vpc-log-format#instancedetails)
+
+### Continuous Spacical application logs · December 2, 2026 Central
+
+Cloud Run routes 100% of Spacical customer traffic to `spacical-interiors-structured-logs-v1`, built from clean app commit `3ebd4bd` with the structured logging setting enabled. The preview, 10% canary and canonical homepage returned HTTP 200. A sampled request to the public hostname opened the exact span lineage in the signed-in dashboard. The structured failure fields were proven in the preceding zero-traffic test. The existing 10% trace sampling configuration applies. The preview tag was removed. The rollback revision is `spacical-interiors-project-otel-v5`.
+
+### Application flow candidate · December 2, 2026 Central
+
+Project Correlation shows an interactive application map for Cloud Run and Lab. It derives request-to-revision relationships from scoped request logs and service-to-service edges from same-trace OpenTelemetry ancestry. Each edge opens supporting telemetry. Saved Cloud Run investigations link to the affected service and incident time. Unknown downstream identities stay labeled as unidentified. The unit and disposable Chromium checks passed, including workspace and environment isolation, evidence links, keyboard interaction, and mobile layout.
+
+### Approved application flow and endpoint audit release · December 2, 2026 Central
+
+- The production dashboard and reader serve `signaldeck-production-flow-audit-v1` and `signaldeck-read-api-endpoint-audit-v1` at 100%. The signed-in canonical dashboard showed Application flow in Correlation and opened a saved incident's scoped time window. IAP remains active and the temporary tags were removed. Rollback targets are `signaldeck-production-application-flow-v1` and `signaldeck-read-api-incident-workspace-v1`.
+- On-demand backup `1796259133580` succeeded. Managed import `f90424d6-4179-41ad-ab73-c67900000032` applied migration 013 and registered the approved Spacical public endpoint. The import-object binding was removed. The probe retains its one-minute schedule. To disable audit enrichment, remove its audit-view setting or restore the preceding job image and environment configuration.
+- Read-only production execution `signaldeck-endpoint-probe-kctd5` located the historical Spacical Cloud Run IAP update. The runtime identity was denied access to the broader log view and an unrelated database workspace. Scheduled endpoint observations remained healthy. Automatic archival of a new live IAP failure is pending the next eligible incident. The combined disposable PostgreSQL and browser exercise verified delayed capture, deduplication, RCA Change display, and the incident-time flow.
+- The approved rollout is recorded with backup, runtime, and CI evidence in [issue #7](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7363907943). Continuous GKE onboarding still needs a registered workload and a firewall-logged destination.
+
+### Project trace selection candidate · December 3, 2026 Central
+
+- **Verified live, read-only.** The signed-in production Lab returned the same 50 trace IDs for the 15-minute and 24-hour ranges. Two selected rows opened different trace IDs with the same `POST · HTTP 200` operation. This is consistent with the Lab traffic generator repeatedly sending checkout requests and the trace reader returning the newest sample.
+- **Implemented and verified locally.** Trace rows show the operation, Central timestamp, and abbreviated trace ID. The selected trace stays open across time range changes while its spans are available. When the selected trace falls outside the rolling sample, the dashboard fetches it by ID through the existing scoped span reader. When no matching span is available, the dashboard leaves the other rows selectable and reports that the selection is unavailable. The production build, archive tests, and disposable PostgreSQL browser scenario passed.
+- **Deployed and runtime-verified December 8 Central.** Dashboard revision `signaldeck-production-trace-selection-v1`, built from `c8c2631`, serves 100% of production traffic. Signed-in checks on the zero-traffic candidate and canonical dashboard verified distinct trace IDs, Central timestamps, exact-ID lookup outside the latest 50, and the unavailable state when narrowing the range. IAP remains active. The temporary candidate tag was removed. Roll back by routing production traffic to `signaldeck-production-flow-audit-v1`. [Rollout record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7521620224)
+
+### Kubernetes workspace navigation candidate · December 14, 2026 Central
+
+- GKE reported `signaldeck-lab` running. The signed-in Lab Kubernetes page showed the cluster and checkout Pod state. The MVP revision runs in `spacical-production`, with a configured link to the default Lab workspace and no raw Lab reader.
+- The candidate links the MVP Kubernetes page to the configured Lab Kubernetes view when those workspaces differ. The Lab dashboard continues to read and show its own Kubernetes telemetry. Dashboard rollout is pending approval.
+
+### Production Lab Kubernetes inventory candidate · December 14, 2026 Central
+
+- Signed-in production Traces showed the newest checkout observation advance from 1:57:59 PM to 1:58:09 PM CST across two reads. The latter was approximately three seconds old on inspection. Direct Google Cloud reads confirmed the existing Lab cluster was running.
+- A candidate production view renders observed Pods, Deployments, and Services from a read-only feed scoped to the Lab workspace, cluster, and namespace. The display refreshes every 30 seconds, shows the latest observation time, and reports an empty or unavailable feed without implying a healthy cluster. The existing Lab dashboard still provides event history and details.
+- **Deployed and runtime-verified December 14 Central.** The production dashboard `signaldeck-production-kube-inventory-v1` and private reader `signaldeck-read-api-kube-inventory-v2` serve 100% of traffic. The readiness decoder now accepts the integer strings observed in live collector records. Signed-in production displayed four Pods, three Deployments and two Services, and checkout at two of two ready, matching the GKE API. The inventory timestamp advanced and traces continued arriving. The dedicated credential remains pinned and IAP remains active. Temporary tags were removed. Rollback revisions are `signaldeck-production-trace-selection-v1` and `signaldeck-read-api-endpoint-audit-v1`. [Rollout record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7713164716)
+
 ## 6. Acceptance criteria and work after the immediate blocker
+
+### Internal VM failover probe candidate
+
+- The command records one internal client request and correlates native firewall, VM audit, and NGINX records. Synthetic coverage verifies a completed East stop, a matching deny before a passthrough ILB backend, and eventual Central recovery through NGINX.
+- The collector reads only the registered projects. It leaves the blocked hop unverified for proxy ILBs without a verified backend connection. A successful request with missing upstream evidence leaves Central recovery unverified.
+- The Correlation candidate can review a CLI report locally in the browser and display source IDs, the failed hop, and recovery validation in Central time. Imported reports remain operator-provided evidence. No server storage or recurring execution is configured. [Configuration and limits](product-architecture-and-release.md#internal-client-vm-failover-check)
+- **Runtime verified December 15 Central in the existing lab project.** Three private disposable VMs exercised a regional internal passthrough load balancer, NGINX, and East/Central application backends. Central also hosted the client. The test established a successful East baseline, captured the completed East stop, matched the repeat client TCP timeout to a native GCP ingress-deny record on the NGINX backend, and matched the recovered HTTP 200 to the Central upstream by request ID. The NGINX access record came from the live guest and was forwarded to Cloud Logging by the operator without adding VM IAM. The resulting report was opened in the local Correlation view.
+- The first denied probe returned a native firewall record with an empty rule-details object. The revised analyzer preserves that record without attributing a rule. The repeat with logging propagation time available established the rule with its original provider reference. The exact reported path used a zonal unmanaged backend group, with production deployment and recurring VM collection still pending. [Draft PR #43](https://github.com/KalpeshDalvi/signaldeck/pull/43)
+
+### Scoped GKE evidence receiver candidate · December 8, 2026 Central
+
+- **Verified live, read-only.** The Autopilot lab is running, and the existing collector returned two EgressNATPolicy records. The live OTLP ingest revision has public Cloud Run invocation with its application key and has no network evidence credential configured. The project inventory returned no destination VM or firewall rule with logging enabled.
+- **Implemented.** The dedicated receiver uses a separate Cloud Run service and evidence credential, with a fixed workspace and a single cluster, namespace, service and environment. It reuses the collector's normalized observations and the replay handling from PR #37. It gives Correlation access to stored network records through the existing reader. The disposable PostgreSQL test passed with an insert-only user, concurrent delivery, and atomic rejection of a batch containing evidence from another cluster or namespace. [Receiver configuration and acceptance procedure](product-architecture-and-release.md#dedicated-network-evidence-receiver)
+- **Live trial pending.** Select an approved instrumented workload and an isolated destination with firewall logging. Deploy and verify the private receiver under explicit approval. The current collector supports a single read-only collection and recurring execution still needs a configured producer. Measure live log arrival before choosing retry settings.
+
+### Isolated GKE firewall observation · December 8, 2026 Central
+
+- One live Pod connection timed out at 9:56:14 AM CST. Destination-side firewall entry `h8kfkbemd2f5` matched the exact TCP tuple. The Pod, VM, and dedicated rule were removed after capture.
+- Replay through the dedicated receiver and disposable PostgreSQL stored one probe record and one firewall decision across concurrent submissions. The application trace produced a saved investigation. Correlation identified the firewall denial from the stored records. The trial exercised a single deny and did not include a node-source control.
+- The Cloud Run image from `9ab1d18` built successfully. The live receiver write and signed-in dashboard check are pending approval for an insert-only Cloud SQL login and temporary import access. The restricted packet and prepared SQL are under `/private/tmp/signaldeck-gke-trial.PfNSEd`. [Trial record](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7522681951)
+
+### Shared VPC evidence candidate
+
+- **Implemented.** The collector resolves the registered GKE cluster and destination VM through their service projects and queries the firewall log in the discovered VPC host project. The evidence matcher checks the log origin, VPC and subnet, destination VM, and timed TCP tuple. The RCA displays the three project identities for a Shared VPC finding.
+- **Verified locally.** The three-project replay covers a deny and control, denied host log access, and identical tuples from the wrong VPC. The PostgreSQL browser drill verified the project path and the original host-project evidence link. A read-only query still matched the previous real standalone Lab firewall record.
+- **Live Shared VPC trial pending.** The current lab is a standalone project. Validate one GKE primary-network connection to a VM in an approved Shared VPC and confirm restricted read access across both service projects and the host. [Shared VPC collection procedure](product-architecture-and-release.md#shared-vpc-collection)
 
 **M3 durable archive acceptance:**
 - A newly ingested, authentic failed lab span creates a persistent investigation and at least one immutable evidence record.

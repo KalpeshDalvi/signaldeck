@@ -13,8 +13,13 @@ on:
       - "cloud-run-read-api/**"
       - "cloud-run-investigator/**"
       - "incident-lab/**"
+      - "deploy/gke/**"
       - "cloud-sql/migrations/**"
+      - "docs/enterprise-rc1/preflight.sql"
       - "package.json"
+      - "package-lock.json"
+      - "Dockerfile"
+      - ".dockerignore"
       - "lab-stop.ps1"
       - "lab-start.ps1"
       - "scripts/**"
@@ -29,9 +34,14 @@ on:
       - "cloud-run-read-api/**"
       - "cloud-run-investigator/**"
       - "incident-lab/**"
+      - "deploy/gke/**"
       - "cloud-sql/migrations/**"
+      - "docs/enterprise-rc1/preflight.sql"
       - "scripts/**"
       - "package.json"
+      - "package-lock.json"
+      - "Dockerfile"
+      - ".dockerignore"
       - "tsconfig.json"
       - ".github/workflows/product-validation.yml"
   workflow_dispatch:
@@ -55,7 +65,9 @@ jobs:
       - name: Check pause/resume PowerShell syntax (no GCP calls)
         shell: pwsh
         run: |
-          $files = @("lab-stop.ps1", "lab-start.ps1", "scripts/pause-signaldeck-lab-safe.ps1")
+          $files = @("lab-stop.ps1", "lab-start.ps1", "scripts/pause-signaldeck-lab-safe.ps1",
+              "incident-lab/setup-gcp.ps1", "incident-lab/failure-scenarios.ps1", "cloud-run-ingest/deploy.ps1",
+              "scripts/test-m3-deployment-correlation.ps1", "scripts/test-m4-distributed-trace.ps1")
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null
@@ -76,22 +88,30 @@ jobs:
           node --check cloud-run-investigator/cloud-run-capture.js
           node --check cloud-run-investigator/probe-endpoint.js
           node --check cloud-run-investigator/endpoint-probe.js
+          node --check cloud-run-investigator/endpoint-audit.js
           node --check cloud-run-investigator/core.js
           node --check cloud-run-investigator/ai-analyst.js
       - name: Run archive tests
         run: node --test cloud-run-ingest/test/*.test.mjs
       - name: Install investigator dependencies
-        run: npm install --prefix cloud-run-investigator --omit=dev --no-audit --no-fund
+        run: npm ci --prefix cloud-run-investigator --omit=dev --no-audit --no-fund
       - name: Run deterministic and evidence-grounding tests
         run: node --test cloud-run-investigator/test/*.test.mjs
       - name: Install dashboard dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+      - name: Check locked Node dependencies
+        run: |
+          for package in . cloud-run-ingest cloud-run-read-api cloud-run-investigator; do
+            npm audit --prefix "$package" --audit-level=high
+          done
       - name: Verify archived evidence rendering
-        run: npx tsx --test lib/test/time.test.ts lib/test/investigation-postmortem.test.ts lib/test/incident-recovery.test.ts
+        run: npx tsx --test lib/test/time.test.ts lib/test/telemetry-boundary.test.ts lib/test/investigation-postmortem.test.ts lib/test/incident-recovery.test.ts
       - name: Verify Cloud Run request monitor scope
-        run: npx tsx --test lib/test/cloud-run-monitor.test.ts
+        run: npx tsx --test lib/test/cloud-run-monitor.test.ts lib/test/application-flow.test.ts
       - name: Replay Autopilot egress evidence and score causal findings
         run: npm run test:egress-rca
+      - name: Verify VM failover evidence and the internal client probe
+        run: npm run test:vm-failover
       - name: Typecheck dashboard
         run: npx tsc --noEmit
       - name: Build dashboard
@@ -104,7 +124,7 @@ jobs:
     timeout-minutes: 12
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci-password
@@ -123,15 +143,15 @@ jobs:
           node-version: "22"
       - name: Install service dependencies
         run: |
-          npm install --prefix cloud-run-ingest --omit=dev --no-audit --no-fund
-          npm install --prefix cloud-run-read-api --omit=dev --no-audit --no-fund
-          npm install --prefix cloud-run-investigator --omit=dev --no-audit --no-fund
+          npm ci --prefix cloud-run-ingest --omit=dev --no-audit --no-fund
+          npm ci --prefix cloud-run-read-api --omit=dev --no-audit --no-fund
+          npm ci --prefix cloud-run-investigator --omit=dev --no-audit --no-fund
       - name: Exercise real PostgreSQL migration and archived API reads
         env:
           TEST_DATABASE_URL: postgresql://postgres:ci-password@127.0.0.1:5432/signaldeck_test
         run: node --test cloud-run-ingest/test/postgres-integration.test.mjs
       - name: Install dashboard dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Exercise incident lifecycle writes with the restricted PostgreSQL role
         env:
           TEST_DATABASE_URL: postgresql://postgres:ci-password@127.0.0.1:5432/signaldeck_test
@@ -141,12 +161,42 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:ci-password@127.0.0.1:5432/signaldeck_test
         run: npx tsx --test lib/test/investigation-acknowledgements.test.ts
 
+  release-migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-migration-password
+          POSTGRES_DB: signaldeck
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d signaldeck"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --omit=dev --no-audit --no-fund
+      - name: Exercise all migrations and rollback on an empty cluster
+        env:
+          TEST_MIGRATION_DATABASE_URL: postgresql://postgres:ci-migration-password@127.0.0.1:5432/signaldeck
+        run: node --test scripts/test-release-postgres.mjs
+      - name: Restore a synthetic archive into a separate database and compare grants
+        run: bash scripts/test-release-restore.sh
+
   mvp-browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci-browser-password
@@ -165,9 +215,9 @@ jobs:
           node-version: "22"
       - name: Install dashboard and service dependencies
         run: |
-          npm install --no-audit --no-fund
-          npm install --prefix cloud-run-ingest --omit=dev --no-audit --no-fund
-          npm install --prefix cloud-run-read-api --omit=dev --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm ci --prefix cloud-run-ingest --omit=dev --no-audit --no-fund
+          npm ci --prefix cloud-run-read-api --omit=dev --no-audit --no-fund
       - name: Install Chromium for the browser drill
         run: npx playwright install --with-deps --only-shell chromium
       - name: Build the standalone dashboard
@@ -188,6 +238,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install lab dependencies
-        run: python -m pip install -r incident-lab/requirements.txt
+        run: python -m pip install --require-hashes -r incident-lab/requirements.txt
+      - name: Validate collector configs and retry isolated OTLP delivery
+        run: bash scripts/test-release-collector.sh
       - name: Verify checkout response evidence
         run: python -m unittest discover -s incident-lab/tests

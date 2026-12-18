@@ -10,7 +10,7 @@ export async function POST(request: Request) {
     const records = normalizeOtlpLogs(await request.json());
     const result = await saveTelemetry(records);
     return NextResponse.json(result, { status: 202 });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid OTLP logs" }, { status: 400 });
+  } catch {
+    return NextResponse.json({ error: "Invalid OTLP logs" }, { status: 400 });
   }
 }

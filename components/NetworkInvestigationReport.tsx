@@ -99,7 +99,7 @@ function EvidenceChain({ comparison }: { comparison: NetworkComparison }) {
 
 export function NetworkInvestigationReport({ finding, comparison, environment }: {
   finding: RootCauseInvestigation;
-  comparison: NetworkComparison;
+  comparison?: NetworkComparison;
   environment: string;
 }) {
   const timeline = [...finding.evidence].sort((left, right) => Date.parse(left.time) - Date.parse(right.time));
@@ -108,19 +108,19 @@ export function NetworkInvestigationReport({ finding, comparison, environment }:
       <section aria-labelledby="rca-mechanism-title">
         <div className="rca-report-heading">
           <h4 id="rca-mechanism-title">{finding.cause}</h4>
-          <span className="pill info">{comparison.policy ? "Mechanism corroborated" : "Firewall mismatch confirmed"}</span>
+          <span className="pill info">{comparison?.policy ? "Mechanism corroborated" : comparison ? "Firewall mismatch confirmed" : "Firewall denial confirmed"}</span>
         </div>
         <p>{finding.mechanism}</p>
-        <a className="rca-evidence-link" href="#traffic-diagram">Go to traffic diagram</a>
+        {comparison && <a className="rca-evidence-link" href="#traffic-diagram">Go to traffic diagram</a>}
         <dl className="rca-report-scope">
           <div><dt>Environment</dt><dd>{environment}</dd></div>
-          {comparison.operation && <div><dt>Operation</dt><dd><code>{comparison.operation}</code></dd></div>}
-          <div><dt>Destination</dt><dd><code>{comparison.destination}</code></dd></div>
+          {comparison?.operation && <div><dt>Operation</dt><dd><code>{comparison.operation}</code></dd></div>}
+          {comparison && <div><dt>Destination</dt><dd><code>{comparison.destination}</code></dd></div>}
           <div><dt>Initiating change</dt><dd>{finding.initiatingChange ?? "Unverified"}</dd></div>
         </dl>
       </section>
 
-      <EvidenceChain comparison={comparison} />
+      {comparison && <EvidenceChain comparison={comparison} />}
       <section aria-labelledby="rca-recovery-title">
         <h4 id="rca-recovery-title">Recovery and follow-up</h4>
         <dl className="rca-summary-findings">

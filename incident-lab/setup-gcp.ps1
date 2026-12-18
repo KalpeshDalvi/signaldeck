@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][string]$ProjectId,
-  [Parameter(Mandatory=$true)][string]$IngestionKey,
+  [string]$IngestService = "signaldeck-ingest",
   [string]$Region = "us-central1",
   [string]$ClusterName = "signaldeck-lab",
   [string]$Repository = "signaldeck-lab"
@@ -73,8 +73,12 @@ function Invoke-Kubectl {
   }
 }
 
-Write-Host "Configuring Google Cloud project $ProjectId" -ForegroundColor Cyan
-Invoke-GCloud -Arguments @("config", "set", "project", $ProjectId) | Out-Null
+# Run before any provisioning. Resolve the approved origin in the target project.
+if (-not $env:SIGNALDECK_INGESTION_KEY) { throw "Missing SignalDeck ingestion credential." }
+$service = Invoke-GCloud -Arguments @("run", "services", "describe", $IngestService,
+  "--project=$ProjectId", "--region=$Region", "--format=value(status.url)") -Quiet
+$origin = ($service.Output -join "").Trim()
+if ($origin -cnotmatch '^https://[a-z0-9.-]+[.]run[.]app$') { throw "Expected an existing Cloud Run HTTPS service origin." }
 
 Write-Host "Enabling required Google Cloud APIs..." -ForegroundColor Cyan
 Invoke-GCloud -Arguments @(
@@ -156,18 +160,18 @@ finally {
 }
 if ($pipelineExit -ne 0) { throw "Failed to create signaldeck-system namespace." }
 
-$previousPreference = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-try {
-  kubectl -n signaldeck-system create secret generic signaldeck-ingestion `
-    --from-literal="ingestion-key=$IngestionKey" `
-    --dry-run=client -o yaml | kubectl apply -f -
-  $pipelineExit = $LASTEXITCODE
+# Send the pair over stdin. Do not put the key in argv, files or last-applied annotations.
+$secret = @{
+  apiVersion = "v1"
+  kind = "Secret"
+  metadata = @{ name = "signaldeck-ingestion"; namespace = "signaldeck-system" }
+  data = @{
+    "ingestion-key" = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:SIGNALDECK_INGESTION_KEY))
+    "otlp-endpoint" = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($origin))
+  }
 }
-finally {
-  $ErrorActionPreference = $previousPreference
-}
-if ($pipelineExit -ne 0) { throw "Failed to create SignalDeck ingestion secret." }
+$secret | ConvertTo-Json -Depth 5 -Compress | kubectl apply --server-side --field-manager=signaldeck-lab -f - 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Ingestion secret setup failed. Check ownership and permissions without dumping values." }
 
 Invoke-Kubectl -Arguments @("apply", "-f", "incident-lab/k8s/collector.yaml") | Out-Null
 
@@ -192,7 +196,4 @@ Write-Host ""
 Write-Host "Collector status:" -ForegroundColor Green
 Invoke-Kubectl -Arguments @("-n", "signaldeck-system", "get", "pods") | Out-Null
 Write-Host ""
-Write-Host "Live traffic is generated every 2 seconds. Open:" -ForegroundColor Green
-Write-Host "https://signaldeck-mauve.vercel.app/traces"
-Write-Host "https://signaldeck-mauve.vercel.app/kubernetes"
-Write-Host "https://signaldeck-mauve.vercel.app/incidents"
+Write-Host "Verify fresh traces, Kubernetes inventory and incidents in the approved Lab dashboard."

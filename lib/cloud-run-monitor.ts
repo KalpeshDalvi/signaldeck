@@ -1,4 +1,5 @@
 import { GoogleAuth } from "google-auth-library";
+import type { TelemetryRecord } from "./telemetry";
 
 const PAGE_SIZE = 100;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -19,7 +20,7 @@ export type CloudRunTarget = {
 };
 export type CloudRunRequest = {
   id: string; timestamp: string; revision: string; status: number; durationMs: number | null;
-  method?: string; sampledTraceId?: string;
+  method?: string; traceId?: string; sampledTraceId?: string;
 };
 const methods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"]);
 type CloudRunLogPage = {
@@ -29,6 +30,7 @@ type CloudRunLogPage = {
     timestamp?: string;
     trace?: string;
     traceSampled?: boolean;
+    spanId?: string;
     severity?: string;
     resource?: { type?: string; labels?: Record<string, unknown> };
     httpRequest?: { status?: number; latency?: string; requestMethod?: string };
@@ -129,9 +131,14 @@ function logWindow(minutes: number) {
   return [15, 60, 360, 1440, 10080].includes(minutes) ? minutes * 60_000 : WINDOW_MS;
 }
 
+function cloudRunTraceId(value: string | undefined, project: string) {
+  const prefix = `projects/${project}/traces/`;
+  const id = typeof value === "string" && value.startsWith(prefix) ? value.slice(prefix.length) : "";
+  return /^(?!0{32}$)[0-9a-f]{32}$/i.test(id) ? id.toLowerCase() : undefined;
+}
+
 export function cloudRunRequestRows(page: CloudRunLogPage, target: CloudRunTarget, now: Date, windowMs = WINDOW_MS): CloudRunRequest[] {
   const requests = new Map<string, CloudRunRequest>();
-  const tracePrefix = `projects/${target.project}/traces/`;
   for (const entry of (page.entries ?? []).slice(0, PAGE_SIZE)) {
     const labels = entry?.resource?.labels;
     const { timestamp, insertId, httpRequest } = entry ?? {};
@@ -147,13 +154,12 @@ export function cloudRunRequestRows(page: CloudRunLogPage, target: CloudRunTarge
     const seconds = typeof httpRequest?.latency === "string" && /^\d+(\.\d{1,9})?s$/.test(httpRequest.latency)
       ? Number(httpRequest.latency.slice(0, -1)) : NaN;
     const id = `${revision}:${timestamp}:${insertId}`;
-    const traceId = entry.traceSampled === true && typeof entry.trace === "string" && entry.trace.startsWith(tracePrefix)
-      ? entry.trace.slice(tracePrefix.length) : "";
+    const traceId = cloudRunTraceId(entry.trace, target.project);
     const method = httpRequest?.requestMethod;
     requests.set(id, {
       id, timestamp, revision, status, durationMs: Number.isFinite(seconds * 1000) ? seconds * 1000 : null,
       ...(typeof method === "string" && methods.has(method) ? { method } : {}),
-      ...(/^[0-9a-f]{32}$/i.test(traceId) && !/^0+$/.test(traceId) ? { sampledTraceId: traceId } : {}),
+      ...(traceId ? { traceId, ...(entry.traceSampled === true ? { sampledTraceId: traceId } : {}) } : {}),
     });
   }
   return [...requests.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
@@ -207,26 +213,22 @@ export async function readCloudRunRequests(target: CloudRunTarget, { errorsOnly 
 
 export type CloudRunContainerLog = {
   id: string; timestamp: string; revision: string; severity: string; stream: string;
+  sourceId: string; traceId?: string; spanId?: string;
 };
 
 const containerStreams = ["stdout", "stderr", "varlog/system"] as const;
 const severities = new Set(["DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY"]);
 
-export async function readCloudRunContainerLogs(target: CloudRunTarget, minutes: number, range?: LogRange) {
-  if (!target.containerLogView) return { status: "not_configured" as const };
-  const now = range ? new Date(range.to) : new Date();
-  const windowMs = range ? now.getTime() - Date.parse(range.from) : logWindow(minutes);
-  const names = new Map(containerStreams.map(stream => [
+function containerLogNames(target: CloudRunTarget) {
+  return new Map(containerStreams.map(stream => [
     `projects/${target.project}/logs/${encodeURIComponent(`run.googleapis.com/${stream}`)}`, stream,
   ]));
-  const filter = [...logScope(target, now, windowMs),
-    `(${[...names.keys()].map(name => `logName="${name}"`).join(" OR ")})`];
-  const result = await readLogPage(target.containerLogView, filter,
-    "entries(insertId,logName,timestamp,severity,resource(type,labels))");
-  if (result.status !== "available") return result;
+}
 
+export function cloudRunContainerLogRows(page: CloudRunLogPage, target: CloudRunTarget, now: Date, windowMs: number) {
+  const names = containerLogNames(target);
   const rows = new Map<string, CloudRunContainerLog>();
-  for (const entry of (result.page.entries ?? []).slice(0, PAGE_SIZE)) {
+  for (const entry of (page.entries ?? []).slice(0, PAGE_SIZE)) {
     const labels = entry?.resource?.labels;
     const stream = names.get(entry?.logName ?? "");
     const { timestamp, insertId } = entry ?? {};
@@ -239,7 +241,45 @@ export async function readCloudRunContainerLogs(target: CloudRunTarget, minutes:
         !insertId || !/^[A-Za-z0-9_.:-]{1,100}$/.test(insertId)) continue;
     const severity = entry.severity && severities.has(entry.severity) ? entry.severity : "DEFAULT";
     const id = `${stream}:${revision}:${timestamp}:${insertId}`;
-    rows.set(id, { id, timestamp, revision, severity, stream });
+    const traceId = cloudRunTraceId(entry.trace, target.project);
+    const spanId = traceId && typeof entry.spanId === "string" && /^(?!0{16}$)[0-9a-f]{16}$/i.test(entry.spanId)
+      ? entry.spanId.toLowerCase() : undefined;
+    rows.set(id, { id, sourceId: insertId, timestamp, revision, severity, stream, ...(traceId ? { traceId } : {}), ...(spanId ? { spanId } : {}) });
   }
-  return { status: "available" as const, logs: [...rows.values()] };
+  return [...rows.values()];
+}
+
+export async function readCloudRunContainerLogs(target: CloudRunTarget, minutes: number, range?: LogRange) {
+  if (!target.containerLogView) return { status: "not_configured" as const };
+  const now = range ? new Date(range.to) : new Date();
+  const windowMs = range ? now.getTime() - Date.parse(range.from) : logWindow(minutes);
+  const filter = [...logScope(target, now, windowMs),
+    `(${[...containerLogNames(target).keys()].map(name => `logName="${name}"`).join(" OR ")})`];
+  const result = await readLogPage(target.containerLogView, filter,
+    "nextPageToken,entries(insertId,logName,timestamp,severity,trace,spanId,resource(type,labels))");
+  if (result.status !== "available") return result;
+  return { status: "available" as const, logs: cloudRunContainerLogRows(result.page, target, now, windowMs) };
+}
+
+export function correlateCloudRunLogs(
+  target: CloudRunTarget, logs: CloudRunContainerLog[], requests: CloudRunRequest[], spans: TelemetryRecord[],
+) {
+  const requestByTrace = new Map<string, CloudRunRequest | null>();
+  for (const request of requests) {
+    if (!request.traceId) continue;
+    const key = `${request.revision}:${request.traceId}`;
+    requestByTrace.set(key, requestByTrace.has(key) ? null : request);
+  }
+  const spanById = new Map<string, TelemetryRecord>();
+  for (const span of spans) {
+    if (!target.archiveWorkspace || span.workspace_id !== target.archiveWorkspace || span.service_name !== target.service ||
+        !span.trace_id || !span.span_id || span.signal_type !== "trace") continue;
+    spanById.set(`${span.trace_id}:${span.span_id}`, span);
+  }
+  return logs.map(log => ({
+    log,
+    request: requestByTrace.get(`${log.revision}:${log.traceId}`) ?? undefined,
+    span: spanById.get(`${log.traceId}:${log.spanId}`),
+  }));
+
 }

@@ -16,6 +16,10 @@ async function main() {
   for (const key of ["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD"]) {
     if (!process.env[key]) throw new Error(`Missing ${key}`);
   }
+  if (!failures.length) {
+    console.log(JSON.stringify({ mode: "capture", failures: 0, captured: 0, database: "not_checked" }));
+    return;
+  }
   const client = new pg.Client({ connectionTimeoutMillis: 5000, statement_timeout: 8000 });
   await client.connect();
   try {

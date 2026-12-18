@@ -2,14 +2,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/AppShell";
+import { ApplicationFlowMap } from "@/components/ApplicationFlowMap";
 import { CloudRunRequestActivity } from "@/components/CloudRunRequestActivity";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectLiveRefresh } from "@/components/ProjectLiveRefresh";
 import { IncidentRows } from "@/components/ProjectHistory";
 import { CountMix, RankedBars, TimeVolume } from "@/components/TelemetryVisuals";
 import { TraceWaterfall } from "@/components/TraceWaterfall";
+import { buildApplicationFlow } from "@/lib/application-flow";
 import { formatDuration, percentile } from "@/lib/analytics";
-import { cloudRunMonitorHref, type CloudRunRequest } from "@/lib/cloud-run-monitor";
+import { cloudRunMonitorHref, correlateCloudRunLogs, type CloudRunRequest } from "@/lib/cloud-run-monitor";
 import { groupAlertProjects, selectAlertProjects, type AlertSource } from "@/lib/project-alerts";
 import { projectArchiveScopes } from "@/lib/project-history";
 import { projectTraceRanges, readProjectObservations, type ProjectObservation, type ProjectView } from "@/lib/project-observability";
@@ -30,7 +32,7 @@ const views = {
   logs: { path: "/logs", title: "Logs", description: "Read current request records from the connected Cloud Logging views." },
 } as const;
 
-function viewHref(view: ProjectView | "alerts" | "history" | "investigations", selectedIds: string[], options?: {
+function viewHref(view: ProjectView | "alerts" | "history" | "investigations" | "vm-failover", selectedIds: string[], options?: {
   minutes?: number; trace?: string; at?: string; service?: string;
 }) {
   const query = new URLSearchParams();
@@ -40,7 +42,7 @@ function viewHref(view: ProjectView | "alerts" | "history" | "investigations", s
   if (options?.at) query.set("at", options.at);
   if (options?.service) query.set("service", options.service);
   const path = view === "alerts" ? "/alerts" : view === "history" ? "/incidents/history" :
-    view === "investigations" ? "/investigations" : views[view].path;
+    view === "investigations" ? "/investigations" : view === "vm-failover" ? "/correlation/vm-failover" : views[view].path;
   return query.size ? path + "?" + query.toString() : path;
 }
 
@@ -53,10 +55,9 @@ export function ProjectObservability({ sources, view, params }: {
   const { path, title, description } = views[view];
   const minutes = projectTraceRanges.find(([value]) => String(value) === params.minutes)?.[0] ?? (view === "logs" ? 60 : 1440);
   const hasRange = view === "traces" || view === "correlation" || view === "logs";
-  const telemetryView = view === "traces" || view === "logs";
-  const at = telemetryView ? params.at : undefined;
+  const at = hasRange ? params.at : undefined;
   const range = typeof at === "string" ? historicalInvestigationWindow(at) : null;
-  const service = telemetryView ? params.service : undefined;
+  const service = hasRange ? params.service : undefined;
   const trace = typeof params.trace === "string" && /^(?!0{32}$)[a-f0-9]{32}$/i.test(params.trace) ? params.trace.toLowerCase() : undefined;
   const selectedSources = selection.projects.flatMap(project => project.sources);
   const displayedSources = service ? selectedSources.filter(source => source.kind === "cloud-run" && source.target.service === service) : selectedSources;
@@ -80,6 +81,10 @@ export function ProjectObservability({ sources, view, params }: {
       {view === "incidents" && <Link className="button" href={viewHref("history", selection.selectedIds)}
         prefetch={false}>Incident history</Link>}
       <Link className="button" href={viewHref("investigations", selection.selectedIds)} prefetch={false}>Saved RCAs</Link>
+      {view === "correlation" && <Link className="button"
+        href={viewHref("vm-failover", selection.selectedIds)}>
+        Review VM failover evidence
+      </Link>}
     </div>}
     {(view === "logs" || view === "traces" || view === "incidents") && <ProjectLiveRefresh requestSignals={view === "incidents"} />}
     {scopes.length > 0 && <div className={`project-observations project-incident-panels${overview ? " project-overview-queue" : ""}`}>
@@ -99,7 +104,7 @@ export function ProjectObservability({ sources, view, params }: {
     </nav> : hasRange && <nav className="trace-timebar" aria-label="Telemetry time range">
       <span>Time range</span>
       {projectTraceRanges.map(([range, label]) => (
-        <Link key={range} href={viewHref(view, selection.selectedIds, { minutes: range, service })} prefetch={false}
+        <Link key={range} href={viewHref(view, selection.selectedIds, { minutes: range, service, trace: view === "traces" ? trace : undefined })} prefetch={false}
           aria-current={range === minutes ? "page" : undefined} className={range === minutes ? "active" : undefined}>{label}</Link>
       ))}
     </nav>}
@@ -114,7 +119,7 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace, ran
   view: ProjectView; sources: AlertSource[]; selectedIds: string[]; minutes: number; trace?: string;
   range?: { from: string; to: string }; queryContext: { at?: string; service?: string };
 }) {
-  const observations = await readProjectObservations(sources, view, minutes, range, range && view === "traces" ? trace : undefined);
+  const observations = await readProjectObservations(sources, view, minutes, range, view === "traces" ? trace : undefined);
   return <div className="project-observations">
     {observations.map(observation => {
       const source = observation.source;
@@ -135,6 +140,19 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace, ran
             {source.kind === "archive" ? `Open Lab ${views[view].title.toLowerCase()}` : "Open request details"}
           </Link>
         </div>
+        {view === "correlation" && (observation.kind === "archive"
+          ? <ApplicationFlowMap key={`flow-${source.id}-${minutes}`}
+              flow={buildApplicationFlow(observation.spans?.status === "available" ? observation.spans.records : [],
+                { workspace: observation.source.workspace })}
+              tracesHref={viewHref("traces", [source.id], { minutes })} />
+          : <ApplicationFlowMap key={`flow-${source.id}-${minutes}`}
+              flow={buildApplicationFlow(observation.appSpans?.status === "available" ? observation.appSpans.records : [], {
+                workspace: observation.source.target.archiveWorkspace ?? "",
+                cloudRun: { service: observation.source.target.service,
+                  requests: observation.requests.status === "available" ? observation.requests.requests : [] },
+              })}
+              tracesHref={viewHref("traces", [`gcp-${observation.source.target.project}`], { minutes, service: observation.source.target.service })}
+              requestsHref={viewHref("logs", [`gcp-${observation.source.target.project}`], { minutes, service: observation.source.target.service, at: queryContext.at })} />)}
         {observation.kind === "archive"
           ? <LabObservationPanel observation={observation} view={view} minutes={minutes} selectedIds={selectedIds} trace={trace} at={queryContext.at} />
           : <>
@@ -142,6 +160,8 @@ async function ObservationList({ view, sources, selectedIds, minutes, trace, ran
             {view === "traces" && observation.appSpans && (
               observation.appSpans.status === "available"
                 ? <TracePanel traces={buildTraceSummaries(observation.appSpans.records.filter(row => row.service_name === observation.source.target.service))}
+                    pinnedTrace={buildTraceSummaries((observation.appSpans.selectedRecords ?? [])
+                      .filter(row => row.service_name === observation.source.target.service))[0]}
                     minutes={minutes} selectedIds={selectedIds} traceId={trace} label={source.label} context={queryContext} />
                 : <p role="status">The application span feed is unavailable for this project.</p>
             )}
@@ -236,33 +256,41 @@ function LabObservationPanel({ observation, view, minutes, selectedIds, trace: t
     </div>;
   }
 
-  return <TracePanel traces={traces} minutes={minutes} selectedIds={selectedIds} traceId={traceId} label="Lab" context={{ at }} />;
+  return <TracePanel traces={traces} pinnedTrace={buildTraceSummaries(spans.selectedRecords ?? [])[0]}
+    minutes={minutes} selectedIds={selectedIds} traceId={traceId} label="Lab" context={{ at }} />;
 }
 
-function TracePanel({ traces, minutes, selectedIds, traceId, label, context }: {
-  traces: TraceSummary[]; minutes: number; selectedIds: string[]; traceId?: string; label: string;
+function TracePanel({ traces, pinnedTrace, minutes, selectedIds, traceId, label, context }: {
+  traces: TraceSummary[]; pinnedTrace?: TraceSummary; minutes: number; selectedIds: string[]; traceId?: string; label: string;
   context: { at?: string; service?: string };
 }) {
   const failures = traces.filter(trace => trace.errorCount > 0);
-  const selected = traces.find(trace => trace.traceId === traceId) ?? (!context.at || !traceId ? traces[0] : undefined);
-  if (!selected) return <p className="muted">{traceId && context.at
-    ? "The selected trace is unavailable in this incident window." : `No ${label} traces in this time window.`}</p>;
+  const recent = [...traces].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  const rows = pinnedTrace ? [pinnedTrace, ...recent] : recent;
+  const selected = traceId ? rows.find(trace => trace.traceId === traceId) : rows[0];
+  const unavailable = <p role="status" className="muted">The selected trace is unavailable for {label} in this time range.</p>;
+  if (!rows.length) return traceId ? unavailable : <p className="muted">No {label} traces in this time window.</p>;
   return <>
-    <CountMix inline title={`${label} trace outcomes`} description="Sampled traces in the selected window." entries={[
+    <CountMix inline title={`${label} trace outcomes`}
+      description={context.at && traceId ? "Selected trace in the incident window." : "Up to 50 of the most recent traces in this time range."} entries={[
       { label: "With errors", count: failures.length, tone: "danger" },
       { label: "Other traces", count: traces.length - failures.length, tone: "neutral" },
     ]} />
     <div className="trace-layout project-trace-layout">
       <div className="trace-list" aria-label={`Recent ${label} traces`}>
-        {traces.map(trace => <Link key={trace.traceId} href={viewHref("traces", selectedIds, { ...context, minutes, trace: trace.traceId })}
-          className={`trace-link ${trace.traceId === selected.traceId ? "selected" : ""}`}
-          aria-current={trace.traceId === selected.traceId ? "page" : undefined} prefetch={false}>
-          <div><strong>{trace.root?.service_name ?? `${label} trace`}</strong><p>{trace.spans.length} spans · {trace.errorCount} errors</p>
-            <small>{trace.traceId}</small></div>
+        {rows.map(trace => <Link key={trace.traceId} href={viewHref("traces", selectedIds, { ...context, minutes, trace: trace.traceId })}
+          className={`trace-link ${trace.traceId === selected?.traceId ? "selected" : ""}`}
+          aria-current={trace.traceId === selected?.traceId ? "page" : undefined} prefetch={false}>
+          <div>
+            <strong>{trace.root?.service_name ?? `${label} trace`}</strong>
+            <p>{trace.root?.message ?? "Distributed trace"}</p>
+            <p><time dateTime={trace.startedAt}>{formatCentralDateTime(trace.startedAt)}</time></p>
+            <small>{trace.spans.length} spans · {trace.errorCount} errors · {trace.traceId.slice(0, 10)}</small>
+          </div>
           <strong>{formatDuration(trace.durationMs)}</strong>
         </Link>)}
       </div>
-      <TraceWaterfall trace={selected} />
+      {selected ? <TraceWaterfall trace={selected} /> : unavailable}
     </div>
   </>;
 }
@@ -297,11 +325,21 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
     <h3>Container logs</h3>
     {containerLogs?.status === "available" ? <>
       {containerLogs.logs.length ? <ul className="list project-observation-list">
-        {containerLogs.logs.slice(0, 30).map(log => <li key={log.id} className="alert-card">
+        {correlateCloudRunLogs(source.target, containerLogs.logs.slice(0, 30),
+          requests.status === "available" ? requests.requests : [],
+          observation.appSpans?.status === "available" ? observation.appSpans.records : [],
+        ).map(({ log, request, span }) => <li key={log.id} className="alert-card">
           <span className={`pill ${["ERROR", "CRITICAL", "ALERT", "EMERGENCY"].includes(log.severity) ? "critical" : "info"}`}>{log.severity}</span>
           <div><strong>{log.stream}</strong>
             <p>{log.revision} · <time dateTime={log.timestamp}>{formatCentralDateTime(log.timestamp)}</time></p>
+            {request && <p>Matched {request.method ? request.method + " " : ""}request · HTTP {request.status}
+              {" · "}<time dateTime={request.timestamp}>{formatCentralDateTime(request.timestamp)}</time></p>}
+            {span ? <p>Matched span <code>{span.span_id}</code> · Log source <code>{log.sourceId}</code></p>
+              : log.traceId && <p>Trace recorded. A matching span is unavailable in this sample.</p>}
           </div>
+          {span && <Link href={viewHref("traces", [`gcp-${source.target.project}`], {
+            service: source.target.service, trace: span.trace_id, at: new Date(log.timestamp).toISOString(),
+          })} prefetch={false}>Open matched trace</Link>}
         </li>)}
       </ul> : <p>No container log records in this time range.</p>}
       <a href={`https://console.cloud.google.com/run/detail/${source.target.region}/${source.target.service}/logs?project=${encodeURIComponent(source.target.project)}`}>Open original logs in Google Cloud</a>
@@ -322,12 +360,11 @@ function CloudRunObservationPanel({ observation, view }: { observation: RequestO
         <div><span>Revisions with errors</span><strong>{revisions.size}</strong></div>
       </div>
       {failures.length ? <RankedBars title="Server errors by revision"
-        description="HTTP 5xx request logs from the past 24 hours, up to 100 entries per service."
+        description="HTTP 5xx in the returned Cloud Run request sample."
         entries={[...revisions.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
           .map(([label, count]) => ({ label, count, tone: "danger", href: errorLink }))} />
-        : <p className="muted">No HTTP 5xx request logs in the past 24 hours.</p>}
-      <p className="muted">{view === "incidents" ? "These are request failure signals. Saved incidents require a connected incident source." :
-        "Revision counts show where errors were observed. Dependency correlation requires application spans."}</p>
+        : <p className="muted">No HTTP 5xx request logs in this sample.</p>}
+      {view === "incidents" && <p className="muted">Saved incidents require a connected incident source.</p>}
     </>;
   }
 

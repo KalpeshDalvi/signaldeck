@@ -10,3 +10,5 @@ pnpm-debug.log*
 .DS_Store
 .vercel
 .signaldeck-lab-state.json
+*.tsbuildinfo
+__pycache__/

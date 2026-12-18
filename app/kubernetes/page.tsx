@@ -1,11 +1,81 @@
 import { PageHeader } from "@/components/AppShell";
 import { CountMix, ReadinessBar } from "@/components/TelemetryVisuals";
+import { ProjectLiveRefresh } from "@/components/ProjectLiveRefresh";
+import { alertSources, type AlertSource } from "@/lib/project-alerts";
+import { getReadApiIdentityToken } from "@/lib/read-api-auth";
 import { readTelemetry } from "@/lib/telemetry";
-import { formatCentralTime } from "@/lib/time";
+import { formatCentralDateTime, formatCentralTime } from "@/lib/time";
+import { workspaceId } from "@/lib/workspace";
 
 export const dynamic = "force-dynamic";
 
 type KubeRecord = Awaited<ReturnType<typeof readTelemetry>>[number];
+type LabSource = Extract<AlertSource, { kind: "archive" }>;
+type LabResource = { name: string; observed_at: string } & (
+  | { kind: "Pod"; phase: string; ready: boolean | null; restarts: number | null }
+  | { kind: "Deployment"; ready: number | null; desired: number | null }
+  | { kind: "Service"; type: string }
+);
+type LabInventory = { workspace_id: string; cluster: string; namespace: string; limited: boolean; resources: LabResource[] };
+
+async function readLabInventory(lab: LabSource): Promise<LabInventory | null> {
+  const key = process.env.SIGNALDECK_PROJECT_KUBERNETES_KEY;
+  if (!key) return null;
+  try {
+    const token = await getReadApiIdentityToken(lab.audience);
+    if (!token) return null;
+    const response = await fetch(new URL("/v1/project-kubernetes", lab.api), {
+      headers: { Authorization: `Bearer ${key}`, "X-Serverless-Authorization": token },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const data = await response.json() as LabInventory;
+    return data?.workspace_id === lab.workspace && typeof data.cluster === "string" &&
+      typeof data.namespace === "string" && Array.isArray(data.resources) && data.resources.length <= 200 ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function LabKubernetes({ lab }: { lab: LabSource }) {
+  const inventory = await readLabInventory(lab);
+  const newest = inventory?.resources[0];
+  const state = !inventory ? "Inventory feed unavailable" : newest ? "Receiving inventory" : "No recent inventory";
+  return <>
+    <PageHeader eyebrow="GKE EVIDENCE" title="Kubernetes" description="Cluster inventory from the SignalDeck Lab collector.">
+      <span className={`pill ${newest ? "healthy" : "warning"}`}>{state}</span>
+    </PageHeader>
+    <article className="panel cluster-overview">
+      <div className="panel-title">
+        <div><h2>{inventory?.cluster ?? lab.label}</h2>
+          <p>{inventory && newest ? `Latest observation ${formatCentralDateTime(newest.observed_at)} · ${inventory.namespace}` :
+            inventory ? "The collector has sent no inventory for this namespace in the last 90 seconds." :
+              "The production dashboard could not read the Lab inventory feed."}</p>
+        </div>
+        <a className="button" href={new URL("/kubernetes", lab.dashboard).href}>Open Lab Kubernetes</a>
+      </div>
+      <ProjectLiveRefresh />
+    </article>
+    {inventory && newest && <div className="split visual-spacing">
+      {(["Pod", "Deployment", "Service"] as const).map(kind => {
+        const resources = inventory.resources.filter(resource => resource.kind === kind);
+        return <article key={kind} className="panel">
+          <div className="panel-title"><h2>{kind}s observed</h2><strong>{resources.length}</strong></div>
+          {resources.length ? <ul className="list">{resources.map(resource => (
+            <li className="list-item" key={resource.name}>
+              <strong>{resource.name}</strong>
+              {resource.kind === "Pod" ? <span>{resource.phase} · {resource.ready === null ? "Readiness unknown" :
+                resource.ready ? "Ready" : "Unready"}{resource.restarts !== null && ` · ${resource.restarts} restarts`}</span> :
+                resource.kind === "Deployment" ? <span>{resource.ready ?? "—"}/{resource.desired ?? "—"} ready</span> :
+                  <span>{resource.type}</span>}
+            </li>
+          ))}</ul> : <p>No recent observations.</p>}
+        </article>;
+      })}
+      {inventory.limited && <p className="muted">Showing up to 200 objects. Open Lab Kubernetes for more detail.</p>}
+    </div>}
+  </>;
+}
 
 function latestBy(records: KubeRecord[], key: (record: KubeRecord) => string) {
   const seen = new Map<string, KubeRecord>();
@@ -51,6 +121,8 @@ function podHealth(pod: KubeRecord): PodHealth {
 }
 
 export default async function Kubernetes() {
+  const lab = alertSources().find(source => source.kind === "archive");
+  if (lab && lab.workspace !== workspaceId()) return <LabKubernetes lab={lab} />;
   const records = await readTelemetry(500, "k8s_event");
   const pods = latestBy(records.filter((record) => record.attributes["k8s.kind"] === "Pod"), (record) => `${record.attributes["k8s.namespace.name"]}/${record.attributes["k8s.pod.name"] ?? record.attributes["k8s.object.name"]}`);
   const deployments = latestBy(records.filter((record) => record.attributes["k8s.kind"] === "Deployment"), (record) => `${record.attributes["k8s.namespace.name"]}/${record.attributes["k8s.deployment.name"]}`);
