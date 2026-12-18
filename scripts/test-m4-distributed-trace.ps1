@@ -1,10 +1,10 @@
-param(
-  [string]$BaseUrl = "https://signaldeck-mauve.vercel.app",
-  [string]$IngestionKey = "aug6-sigdeck"
-)
+# Local development dashboard only. Never send a fixture key to an external host.
+$ErrorActionPreference = "Stop"
+$BaseUrl = "http://127.0.0.1:3000"
+if (-not $env:SIGNALDECK_INGESTION_KEY) { throw "Provide the local fixture key through the environment." }
 
 $headers = @{
-  Authorization = "Bearer $IngestionKey"
+  Authorization = "Bearer $env:SIGNALDECK_INGESTION_KEY"
   "Content-Type" = "application/json"
 }
 
@@ -75,7 +75,7 @@ $payload = @{
   )
 } | ConvertTo-Json -Depth 20
 
-$response = Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/otel/v1/traces" -Headers $headers -Body $payload
+$response = Invoke-RestMethod -MaximumRedirection 0 -Method Post -Uri "$BaseUrl/api/otel/v1/traces" -Headers $headers -Body $payload
 Write-Host "Sent distributed trace $traceId" -ForegroundColor Green
 $response | Format-List
 Write-Host "Open: $BaseUrl/traces?trace=$traceId"

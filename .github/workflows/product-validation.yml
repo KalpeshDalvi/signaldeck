@@ -13,6 +13,7 @@ on:
       - "cloud-run-read-api/**"
       - "cloud-run-investigator/**"
       - "incident-lab/**"
+      - "deploy/gke/**"
       - "cloud-sql/migrations/**"
       - "docs/enterprise-rc1/preflight.sql"
       - "package.json"
@@ -33,6 +34,7 @@ on:
       - "cloud-run-read-api/**"
       - "cloud-run-investigator/**"
       - "incident-lab/**"
+      - "deploy/gke/**"
       - "cloud-sql/migrations/**"
       - "docs/enterprise-rc1/preflight.sql"
       - "scripts/**"
@@ -63,7 +65,9 @@ jobs:
       - name: Check pause/resume PowerShell syntax (no GCP calls)
         shell: pwsh
         run: |
-          $files = @("lab-stop.ps1", "lab-start.ps1", "scripts/pause-signaldeck-lab-safe.ps1")
+          $files = @("lab-stop.ps1", "lab-start.ps1", "scripts/pause-signaldeck-lab-safe.ps1",
+              "incident-lab/setup-gcp.ps1", "incident-lab/failure-scenarios.ps1", "cloud-run-ingest/deploy.ps1",
+              "scripts/test-m3-deployment-correlation.ps1", "scripts/test-m4-distributed-trace.ps1")
           foreach ($file in $files) {
             $tokens = $null
             $errors = $null
@@ -235,5 +239,7 @@ jobs:
           python-version: "3.12"
       - name: Install lab dependencies
         run: python -m pip install --require-hashes -r incident-lab/requirements.txt
+      - name: Validate collector configs and retry isolated OTLP delivery
+        run: bash scripts/test-release-collector.sh
       - name: Verify checkout response evidence
         run: python -m unittest discover -s incident-lab/tests

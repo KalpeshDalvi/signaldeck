@@ -60,7 +60,4 @@ switch ($Scenario) {
 
 Write-Host ""
 Write-Host "Watch SignalDeck:" -ForegroundColor Cyan
-Write-Host "https://signaldeck-mauve.vercel.app/incidents"
-Write-Host "https://signaldeck-mauve.vercel.app/correlation"
-Write-Host "https://signaldeck-mauve.vercel.app/traces"
-Write-Host "https://signaldeck-mauve.vercel.app/kubernetes"
+Write-Host "Use the approved Lab dashboard to verify incidents, correlation, traces and Kubernetes."

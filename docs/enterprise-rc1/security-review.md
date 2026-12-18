@@ -82,6 +82,10 @@ Names below are short service account names in the pilot project. Live account b
 
 One-minute probe and five-minute capture schedules were enabled. Verify scheduler caller identities and job-only invocation rights separately. No recurring investigator or retention job was seen in the region. The deployed general ingest service has a broad invoker binding with application bearer checks. Both dashboard IAP flags were on. Direct broad invoker bindings were absent on the reader, project receiver and dashboards. This does not check all inherited permissions. Require approved private ingress or compensating controls, rotation and negative invocation tests before regulated use.
 
+### Collector and credential follow-up
+
+The source review identified obsolete external exporter destinations and hardcoded test credential defaults. RC1 removes these and disables the incompatible legacy deployment entry point. No historical value was used to authenticate. Treat any potentially reused value as exposed until the owner reconciles prior destinations, restricted access logs and credential history. Rotate under authorization, invalidate prior versions and inspect managed backups and repository history with security staff. Removing a literal cannot revoke it. Before a rollout, protect both endpoint and key against unauthorized changes and enforce egress restrictions. The separate collector upgrade requires a staged Kubernetes compatibility test.
+
 ## Data handling decisions
 
 | Class | Present handling | Required before customer traffic |

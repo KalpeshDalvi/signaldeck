@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 
-$headers = @{ Authorization = "Bearer dev-signaldeck-key" }
+if (-not $env:SIGNALDECK_INGESTION_KEY) { throw "Provide the local fixture key through the environment." }
+$headers = @{ Authorization = "Bearer $env:SIGNALDECK_INGESTION_KEY" }
 $endpoint = "http://localhost:3000/api/telemetry"
 $deploymentTime = (Get-Date).AddMinutes(-4).ToUniversalTime().ToString("o")
 $failureTime = (Get-Date).AddMinutes(-2).ToUniversalTime().ToString("o")
@@ -75,6 +76,6 @@ $body = @{
   )
 } | ConvertTo-Json -Depth 8
 
-$result = Invoke-RestMethod -Method Post -Uri $endpoint -Headers $headers -ContentType "application/json" -Body $body
+$result = Invoke-RestMethod -MaximumRedirection 0 -Method Post -Uri $endpoint -Headers $headers -ContentType "application/json" -Body $body
 $result | ConvertTo-Json
 Write-Host "Open http://localhost:3000/incidents and verify the What changed? evidence card."

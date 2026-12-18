@@ -152,5 +152,24 @@
       "signaldeck-production-trace-selection-v1": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/dashboard@sha256:8a13edfa43c4d761a5ac594150bc6e300f85eb89be89c846718cf4db58da4b64",
       "signaldeck-read-api-endpoint-audit-v1": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/read-api@sha256:2e43b219d9bc0fcf0fe0482b14d067e487d85fdfcddd26b23e4c4930d50c3f63"
     }
+  },
+  "collector_candidate": {
+    "image": "otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0",
+    "platform": "linux/amd64",
+    "vulnerabilities": 0,
+    "secrets": 0,
+    "deployed": false
+  },
+  "collector_baseline_comparison": {
+    "registry_image_for_observed_tag": "otel/opentelemetry-collector-contrib:0.132.0@sha256:e0f565815b2b8e78eb9fdbb80f6190c921ab323aaa8ccceab3255c6d4225f4af",
+    "presumed_live_digest": false,
+    "platform": "linux/amd64",
+    "vulnerabilities": {
+      "critical": 7,
+      "high": 84,
+      "medium": 75,
+      "low": 12,
+      "unknown": 1
+    }
   }
 }
