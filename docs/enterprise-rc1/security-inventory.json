@@ -1,0 +1,51 @@
+{
+  "reviewed_merge": "1bfefd4ef6bd4a9a24d256d4e682f33bcca05a37",
+  "date_central": "2026-12-19",
+  "platform": "linux/amd64",
+  "publication_verified": false,
+  "scanner_database_updated_utc": "2026-12-20T01:19:43.703029032Z",
+  "images": {
+    "checkout": {
+      "manifest": "sha256:92b93cf2833dbc11c778a512dd9e7876af3c59dc66c0bd20e445aaa40061d35f",
+      "git_source": "3421b48",
+      "sbom_sha256": "b1158dbb1b12a71e5be6eb4622d3b50a62a651c83550dc5c09703e1570679e3a",
+      "package_and_secret_findings": 0,
+      "sbom_entries": 74
+    },
+    "cloud-run-ingest": {
+      "manifest": "sha256:2e7581b04c6ba2aa2b10106111282848f60367bee1f18185859dac16a3db5750",
+      "git_source": "9767d3c",
+      "sbom_sha256": "c55a0275ab77413d9cf51b9884e26e913d110ec41c19f95df41ddf0c01534582",
+      "package_and_secret_findings": 0,
+      "sbom_entries": 35
+    },
+    "cloud-run-investigator": {
+      "manifest": "sha256:f5bbd0ccfa8fe8505a0b19eb20987ff51707fdc285af24076e8c602d82ecc232",
+      "git_source": "9767d3c",
+      "sbom_sha256": "7f15722e01756f7067ef592ae7ef43e086c5f0c34f32647ca98d5742ce5044ea",
+      "package_and_secret_findings": 0,
+      "sbom_entries": 58
+    },
+    "cloud-run-read-api": {
+      "manifest": "sha256:642b24f9a2a503814188c9523afd3b597b103875e69cc5883bb58c4ded2466f3",
+      "git_source": "9767d3c",
+      "sbom_sha256": "d3d061aba4b5dddd9611670251df5de0b571da65f2305bed1adde79a6d15f721",
+      "package_and_secret_findings": 0,
+      "sbom_entries": 35
+    },
+    "dashboard": {
+      "manifest": "sha256:418c108c1aa46dd9193b942df7470de3dbf63e51731adcf4a87fe62102ca8d5c",
+      "git_source": "9767d3c",
+      "sbom_sha256": "31cefdaedae4f198a70fe03a20491517fa23baeec17372ab956d282df48f74c7",
+      "package_and_secret_findings": 0,
+      "sbom_entries": 53
+    },
+    "inventory": {
+      "manifest": "sha256:2d0d4c06d6d101119aed2a86075845cd47d37f66bd2cf259d8814c20d5b18b11",
+      "git_source": "3421b48",
+      "sbom_sha256": "8a4b7e7ff734a504de0f5efc768c54a2ae3933f2e5cb049cee5078447bd88a54",
+      "package_and_secret_findings": 0,
+      "sbom_entries": 74
+    }
+  }
+}

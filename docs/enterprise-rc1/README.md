@@ -1,6 +1,10 @@
 # SignalDeck Enterprise Release Candidate — Engineering Completion Report
 
-**December 17–18, 2026 · Central time · RC1 · HOLD for controlled acceptance**
+**December 19, 2026 · Central time · RC1 · Customer acceptance on hold**
+
+[Current security checkpoint](security-checkpoint.md) supersedes the historical build and rollout state below. PR #44 merged, the Lab collector was upgraded and the shared database catalog was checked read-only. The [current local image inventory](security-inventory.json) replaces the two earlier Lab build digests.
+
+## December 17–18 pre-merge review
 
 The integrated code is ready for architecture and security review in [draft PR #44](https://github.com/KalpeshDalvi/signaldeck/pull/44). The release has no deployment or client authorization. Engineering completion remains open pending the acceptance work below. No existing PR was merged or closed. No GCP resource, shared database, schedule, IAM, WIF or monitored workload changed during this review.
 
