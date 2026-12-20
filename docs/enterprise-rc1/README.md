@@ -2,7 +2,7 @@
 
 **December 20, 2026 · Central time · RC1 · Customer acceptance on hold**
 
-[Current security checkpoint](security-checkpoint.md) supersedes the historical build and rollout state below. PR #44 merged, the Lab collector was upgraded and the shared database catalog was checked read-only. The [current image inventory](security-inventory.json) lists the four published core digests and two updated local Lab builds. No application traffic was switched.
+[Current security checkpoint](security-checkpoint.md) supersedes the historical build and rollout state below. PR #44 merged, the Lab collector was upgraded and the shared database catalog was checked read-only. The [current image inventory](security-inventory.json) lists the four published core digests and two updated local Lab builds. [Four Cloud Run revisions are staged at 0%](staging.md). The tagged reader passed scoped live checks. Normal traffic remains on the original revisions. Signed provenance and further acceptance are pending.
 
 ## December 17–18 pre-merge review
 

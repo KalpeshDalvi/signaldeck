@@ -1,6 +1,6 @@
 # RC1 operations, validation and rollback
 
-**Change status: held.** This is a review procedure. No step below authorizes publication, IAM changes, shared SQL, a live revision, traffic movement, a test outage or cleanup. Check the [inventory](release-inventory.json) before each action. The account and database matrix is in the [security review](security-review.md).
+**Traffic promotion held.** See the [December 20 staging record](staging.md) for actual revisions, direct test access and remaining gates. This is a review procedure. No step below authorizes publication, IAM changes, shared SQL, a live revision, traffic movement, a test outage or cleanup. Check the [inventory](release-inventory.json) before each action. The account and database matrix is in the [security review](security-review.md).
 
 ## Reproduce from reviewed input
 
@@ -33,7 +33,7 @@ done
 bash scripts/test-release-images.sh "$rev"
 ```
 
-4. Use the inventory scanner digest, refresh its vulnerability database in an approved environment, then scan each tar with `trivy image --offline-scan --skip-db-update --disable-telemetry --scanners vuln,secret --input FILE.tar --format json`. Verify detected OS, package coverage, scanner age, findings and exceptions. Check source, base and dependencies separately. A local smoke build has no signed provenance. Alpine package updates and build metadata can change digests. Promote only an explicitly reviewed, scanned and signed manifest. Require SBOM, build provenance and an immutable registry reference. Revalidate a rebuilt or repackaged artifact. No registry image was published in this review.
+4. Use the inventory scanner digest, refresh its vulnerability database in an approved environment, then scan each tar with `trivy image --offline-scan --skip-db-update --disable-telemetry --scanners vuln,secret --input FILE.tar --format json`. Verify detected OS, package coverage, scanner age, findings and exceptions. Check source, base and dependencies separately. A local smoke build has no signed provenance. Alpine package updates and build metadata can change digests. Promote only an explicitly reviewed, scanned and signed manifest. Require SBOM, build provenance and an immutable registry reference. Revalidate a rebuilt or repackaged artifact. The later [publication record](security-inventory.json) identifies the four core digests.
 
 ## Configuration and preflight
 

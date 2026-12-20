@@ -2,7 +2,11 @@
 
 December 19–20, 2026 Central. The collector security update is live in the Lab. Four core images are staged in the existing Artifact Registry. The Lab app candidates remain local. Customer onboarding and PCI assessment are separate decisions.
 
-## Change record
+## Application staging update
+
+[December 20 staging and rollback record](staging.md) supersedes the prior publication-only status. Four service revisions were staged at zero percent. Normal traffic, job definitions and the monitored app remain unchanged. Promotion is held.
+
+## Collector change record
 
 - [PR #44](https://github.com/KalpeshDalvi/signaldeck/pull/44) merged at [1bfefd4](https://github.com/KalpeshDalvi/signaldeck/commit/1bfefd4ef6bd4a9a24d256d4e682f33bcca05a37). Its tree matched the reviewed 3421b48 candidate. All five [main checks](https://github.com/KalpeshDalvi/signaldeck/actions/runs/50587855425) passed.
 - A server-side dry run preceded the rolling update in the existing signaldeck-lab cluster. The prior ConfigMap was retained. The new immutable signaldeck-collector-config-rc1-167 references the existing receiver through the otlp-endpoint Secret entry. The original ingestion key was preserved. The target was verified against Cloud Run service metadata. Only the image, collector config reference, endpoint reference and rollout safety settings changed. The previous image is the baseline in the [December 17 inventory](release-inventory.json).
