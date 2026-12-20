@@ -107,16 +107,23 @@ export async function readCloudRunFailures(target, window, { fetcher = fetch, to
 }
 
 export async function persistCloudRunFailures(client, target, failures) {
+  if (!failures.length) return 0;
   let captured = 0;
   await client.query("BEGIN");
   try {
-    for (const failure of failures) {
-      const { rows: [result] } = await client.query(
-        "SELECT public.capture_cloud_run_failure($1,$2,$3,$4,$5,$6,$7,$8,$9) AS captured",
-        [target.workspace, target.project, target.region, target.service, failure.revision,
-          failure.insertId, failure.observedAt, failure.status, failure.diagnostic]
+    // Keep one transaction across pages. Each call still executes the scoped
+    // SECURITY DEFINER function, in input order, with the original timestamp.
+    for (let i = 0; i < failures.length; i += 100) {
+      const batch = failures.slice(i, i + 100).map(({revision, insertId, observedAt, status, diagnostic}) =>
+        [revision, insertId, observedAt, status, diagnostic]);
+      const { rows } = await client.query(
+        `SELECT public.capture_cloud_run_failure($1,$2,$3,$4,
+            item->>0, item->>1, (item->>2)::timestamptz, (item->>3)::integer, item->>4) AS captured
+         FROM jsonb_array_elements($5::jsonb) WITH ORDINALITY AS batch(item, position)
+         ORDER BY position`,
+        [target.workspace, target.project, target.region, target.service, JSON.stringify(batch)]
       );
-      if (result.captured) captured++;
+      captured += rows.filter(row => row.captured).length;
     }
     await client.query("COMMIT");
     return captured;

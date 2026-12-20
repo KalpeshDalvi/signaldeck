@@ -6,7 +6,9 @@ const traceId = /^[0-9a-f]{32}$/i;
 const spanId = /^[0-9a-f]{16}$/i;
 
 export function configuredTraceSource(env, workspace) {
-  if (env.SIGNALDECK_INGEST_MODE !== "project-traces") return null;
+  if (env.SIGNALDECK_INGEST_MODE === undefined && env.SIGNALDECK_TRACE_SERVICE === undefined &&
+      env.SIGNALDECK_TRACE_ENVIRONMENT === undefined) return null;
+  if (env.SIGNALDECK_INGEST_MODE !== "project-traces") throw new Error("Invalid dedicated project trace mode");
   const service = env.SIGNALDECK_TRACE_SERVICE ?? "";
   const environment = env.SIGNALDECK_TRACE_ENVIRONMENT ?? "";
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(workspace) || workspace === "default" ||

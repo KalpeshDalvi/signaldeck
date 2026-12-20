@@ -1,3 +1,4 @@
+import { workspaceId } from "./workspace";
 import { nanosToIso, TelemetryRecord, valueOf } from "./telemetry";
 
 type AnyRecord = Record<string, any>;
@@ -29,7 +30,7 @@ function resourceContext(resource: AnyRecord | undefined) {
   return {
     service: String(valueOf(attributes, "service.name") ?? "unknown-service"),
     environment: String(valueOf(attributes, "deployment.environment") ?? "unknown"),
-    workspace: String(valueOf(attributes, "signaldeck.workspace.id") ?? "default"),
+    workspace: String(valueOf(attributes, "signaldeck.workspace.id") ?? workspaceId()),
     resourceAttributes: attributesToObject(attributes),
   };
 }

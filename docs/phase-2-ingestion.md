@@ -1,6 +1,6 @@
 # Phase 2: telemetry ingestion
 
-SignalDeck now accepts custom JSON events and OTLP/HTTP JSON for logs, traces, and metrics.
+This historical guide covers local development. For GCP use the dedicated Cloud Run receiver and private reader. The development server accepts custom JSON events and OTLP/HTTP JSON for logs, traces, and metrics.
 
 ## Local development
 
@@ -8,6 +8,7 @@ Copy the environment file:
 
 ```powershell
 copy .env.example .env.local
+# Configure distinct local credentials in .env.local first.
 npm run dev
 ```
 
@@ -16,7 +17,7 @@ Without Supabase variables, telemetry is held in memory and resets when the Next
 ## Test custom ingestion
 
 ```powershell
-$headers = @{ Authorization = "Bearer dev-signaldeck-key" }
+$headers = @{ Authorization = "Bearer $env:SIGNALDECK_INGESTION_KEY" }
 $body = @{
   events = @(
     @{
@@ -40,7 +41,7 @@ Invoke-RestMethod -Method Post `
   -Body $body
 ```
 
-Read the stored records:
+The optional local GET route requires a separate server-side `SIGNALDECK_TELEMETRY_READ_KEY` as a bearer credential. An unset key or reuse of the ingestion key disables reads. Each submitted workspace must match the configured workspace.
 
 ```text
 GET http://localhost:3000/api/telemetry?limit=100

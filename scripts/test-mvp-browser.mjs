@@ -9,10 +9,13 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 import { chromium } from "playwright";
-import { gkeEgressFixture, rawGkeEgressFixture } from "./fixtures/gke-egress.mjs";
+import { vmFailoverFixture } from "./fixtures/vm-failover.mjs";
+import { analyzeVmFailover } from "./vm-failover-evidence.mjs";
+import { gkeEgressFixture, sharedVpcEgressFixture } from "./fixtures/gke-egress.mjs";
 import { buildEgressEvidence } from "./gke-egress-evidence.mjs";
 import { normalizeCloudRunFailure, persistCloudRunFailures } from "../cloud-run-investigator/cloud-run-capture.js";
 import { endpointTarget, observeEndpoint, persistEndpointObservation } from "../cloud-run-investigator/endpoint-probe.js";
+import { captureEndpointAudit, endpointAuditTarget } from "../cloud-run-investigator/endpoint-audit.js";
 
 const root = new URL("../", import.meta.url);
 const standalone = new URL(".next/standalone/", root);
@@ -25,6 +28,7 @@ const networkKey = "fixture-network-key";
 const readKey = "fixture-read-key";
 const alertFeedKey = "fixture-alert-feed-key";
 const projectSpansKey = "fixture-project-spans-key";
+const kubernetesKey = "fixture-kubernetes-key";
 const appSpansKey = "fixture-app-project-spans-key";
 const appIngestKey = "fixture-spacical-app-ingest-key";
 const appTracePassword = "fixture-project-trace-writer";
@@ -111,8 +115,55 @@ function traceFixture(status, hasFailedDependency = false) {
   };
 }
 
+test("Correlation reviews an operator VM failover report in the browser", { timeout: 30_000 }, async t => {
+  await cp(new URL(".next/static/", root), new URL(".next/static/", standalone), { recursive: true });
+  const { origin } = await start(t, { file: "server.js", cwd: standalone, port: 18911, endpoint: "/api/health" });
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  assert.equal((await page.goto(origin + "/correlation")).status(), 200);
+  await page.getByRole("link", { name: "Review VM failover evidence" }).click();
+  await page.getByRole("heading", { name: "VM failover evidence" }).waitFor();
+  const outgoing = [];
+  page.on("request", request => outgoing.push(request));
+  const { config, evidence } = vmFailoverFixture();
+  const input = page.getByLabel("Open VM failover report");
+  const open = buffer => input.setInputFiles({ name: "report.json", mimeType: "application/json", buffer });
+
+  await open(Buffer.from(JSON.stringify(analyzeVmFailover(config, evidence))));
+  await page.getByText("Ingress denied before NGINX", { exact: true }).waitFor();
+  await page.getByText("Recovery response confirmed", { exact: true }).waitFor();
+  await page.getByText("original-nginx-central", { exact: true }).waitFor();
+  await page.getByText(/Imported operator report.*CST/).waitFor();
+  await page.getByText("VM 701 stop record", { exact: true }).click();
+  await page.getByText("original-east-stop", { exact: true }).waitFor();
+  await page.getByText("original-firewall-deny", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+
+  const missingRule = structuredClone(evidence);
+  missingRule.firewall[0].jsonPayload.rule_details = {};
+  await open(Buffer.from(JSON.stringify(analyzeVmFailover(config, missingRule))));
+  await page.getByText("Firewall denial observed", { exact: true }).waitFor();
+  await page.getByText("original-firewall-deny", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Ingress denied before NGINX", { exact: true }).count(), 0);
+
+  const proxyReport = analyzeVmFailover({ ...config, loadBalancerType: "internal-proxy" }, { ...evidence, nginx: [] });
+  await open(Buffer.from(JSON.stringify(proxyReport)));
+  await page.getByText("Blocked hop unverified", { exact: true }).waitFor();
+  await page.getByText("A later request succeeded. The serving region remains unverified.").waitFor();
+  assert.equal(await page.getByText("original-firewall-deny", { exact: true }).count(), 0);
+
+  await open(Buffer.from("{}"));
+  await page.getByRole("alert").getByText("Choose the JSON report produced by the VM failover check.").waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Request path" }).count(), 0);
+  assert.deepEqual(outgoing.filter(request => request.method() !== "GET" || request.postData()), []);
+  assert.deepEqual(errors, []);
+});
+
 test("disposable browser completes a linked incident and retains its resolution after replay",
-  { skip: !dbUrl, timeout: 90_000 }, async t => {
+  { skip: !dbUrl, timeout: 180_000 }, async t => {
     const database = new URL(dbUrl);
     assert.equal(database.protocol, "postgresql:");
     assert.equal(database.hostname, "127.0.0.1");
@@ -154,6 +205,11 @@ test("disposable browser completes a linked incident and retains its resolution 
       VALUES ('spacical-production','https://fixture.example/','spacical-interiors','signaldeck_endpoint_probe',99.90);
     `);
     await db.query(await readFile(new URL("cloud-sql/migrations/012_project_trace_ingest.sql", root), "utf8"));
+    await db.query(await readFile(new URL("cloud-sql/migrations/013_endpoint_iap_audit_evidence.sql", root), "utf8"));
+    await db.query(`
+      INSERT INTO public.endpoint_audit_targets (workspace_id, endpoint_url, project_id, region)
+      VALUES ('spacical-production', 'https://fixture.example/', 'fixture-project', 'us-central1');
+    `);
     await db.query(`
       ALTER ROLE signaldeck_project_trace_writer PASSWORD '${appTracePassword}';
       INSERT INTO public.project_trace_sources (workspace_id, service_name, environment, ingest_role)
@@ -222,12 +278,22 @@ test("disposable browser completes a linked incident and retains its resolution 
     const ingest = await start(t, {
       file: "cloud-run-ingest/server.js", port: 18799, endpoint: "/healthz",
       env: { ...databaseEnv, PGUSER: "mvp_browser_ingest", PGPASSWORD: ingestPassword,
-        SIGNALDECK_INGESTION_KEY: ingestKey, SIGNALDECK_NETWORK_EVIDENCE_KEY: networkKey, SIGNALDECK_ARCHIVE_ENABLED: "true" },
+        SIGNALDECK_INGESTION_KEY: ingestKey, SIGNALDECK_ARCHIVE_ENABLED: "true" },
+    });
+    const networkReceiver = await start(t, {
+      file: "cloud-run-ingest/server.js", port: 18805, endpoint: "/ready",
+      env: { ...databaseEnv, PGUSER: "mvp_browser_ingest", PGPASSWORD: ingestPassword,
+        SIGNALDECK_NETWORK_EVIDENCE_KEY: networkKey,
+        SIGNALDECK_NETWORK_EVIDENCE_SCOPE: JSON.stringify({
+          cluster: "fixture-cluster", namespace: "fixture-namespace", service: "checkout", environment: "lab",
+        }) },
     });
     const reader = await start(t, {
       file: "cloud-run-read-api/server.js", port: 18800, endpoint: "/healthz",
       env: { ...databaseEnv, PGUSER: "signaldeck_reader", PGPASSWORD: readerPassword, SIGNALDECK_READ_KEY: readKey, SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey,
         SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey, SIGNALDECK_PROJECT_ARCHIVE_WORKSPACES: "default,spacical-production",
+        SIGNALDECK_PROJECT_KUBERNETES_KEY: kubernetesKey, SIGNALDECK_PROJECT_KUBERNETES_CLUSTER: "fixture-lab",
+        SIGNALDECK_PROJECT_KUBERNETES_NAMESPACE: "signaldeck-lab",
         SIGNALDECK_APP_SPANS_KEY: appSpansKey, SIGNALDECK_APP_SPANS_WORKSPACE: "spacical-production" },
     });
     const appIngest = await start(t, {
@@ -313,14 +379,16 @@ test("disposable browser completes a linked incident and retains its resolution 
     let failAlertFeed = false;
     let alertFeedReads = 0;
     let failProjectSpans = false;
+    let failKubernetesFeed = false;
     const gateway = await serve(t, async (request, response) => {
       const pathname = new URL(request.url, reader.origin).pathname;
       const isAlertFeed = pathname === "/v1/alert-feed";
       const isProjectSpans = pathname === "/v1/project-spans";
+      const isKubernetesFeed = pathname === "/v1/project-kubernetes";
       const isAppSpans = pathname === "/v1/app-project-spans";
       const isProjectArchive = pathname === "/v1/project-incidents" || pathname === "/v1/project-availability" ||
         pathname.startsWith("/v1/project-investigations");
-      const requiredKey = isAlertFeed ? alertFeedKey : isProjectSpans ? projectSpansKey : isAppSpans ? appSpansKey :
+      const requiredKey = isKubernetesFeed ? kubernetesKey : isAlertFeed ? alertFeedKey : isProjectSpans ? projectSpansKey : isAppSpans ? appSpansKey :
         isProjectArchive ? projectArchiveKey : readKey;
       if (request.headers.authorization !== "Bearer " + requiredKey ||
           request.headers["x-serverless-authorization"] !== "Bearer " + token) {
@@ -332,6 +400,7 @@ test("disposable browser completes a linked incident and retains its resolution 
         if (failAlertFeed) { response.writeHead(503).end(); return; }
       }
       if (isProjectSpans && failProjectSpans) { response.writeHead(503).end(); return; }
+      if (isKubernetesFeed && failKubernetesFeed) { response.writeHead(503).end(); return; }
       try {
         const target = new URL(reader.origin);
         const requested = new URL(request.url, reader.origin);
@@ -441,9 +510,12 @@ test("disposable browser completes a linked incident and retains its resolution 
         GCE_METADATA_HOST: new URL(metadata).host,
         GCE_METADATA_IP: new URL(metadata).host,
         NODE_OPTIONS: "--import=" + new URL("scripts/fixtures/cloud-run-alert-logging.mjs", root).href,
+        TEST_CLOUD_RUN_TRACE_ID: appTraceFixture.traceId,
+        TEST_CLOUD_RUN_SPAN_ID: appTraceFixture.body.resourceSpans[0].scopeSpans[0].spans[1].spanId,
         SIGNALDECK_WORKSPACE_ID: "spacical-production",
         SIGNALDECK_ALERT_FEED_API_URL: gateway, SIGNALDECK_ALERT_FEED_API_AUDIENCE: reader.origin,
         SIGNALDECK_ALERT_FEED_KEY: alertFeedKey, SIGNALDECK_PROJECT_SPANS_KEY: projectSpansKey, SIGNALDECK_PROJECT_ARCHIVE_KEY: projectArchiveKey,
+        SIGNALDECK_PROJECT_KUBERNETES_KEY: kubernetesKey,
         SIGNALDECK_ALERT_FEED_WORKSPACE: "default", SIGNALDECK_ALERT_FEED_DASHBOARD_URL: app.origin,
         SIGNALDECK_PROJECT_ENDPOINTS_ENABLED: "true", SIGNALDECK_APP_SPANS_KEY: appSpansKey,
         SIGNALDECK_APP_SPANS_WORKSPACE: "spacical-production",
@@ -467,6 +539,65 @@ test("disposable browser completes a linked incident and retains its resolution 
       const page = await browser.newPage();
       page.setDefaultTimeout(10000);
       await page.setViewportSize({ width: 390, height: 844 });
+      await db.query(`
+        INSERT INTO public.telemetry_events (workspace_id,signal_type,service_name,environment,message,attributes,observed_at)
+        SELECT workspace, 'k8s_event', name, 'lab', 'private fixture kube message',
+          jsonb_build_object('k8s.kind', kind, 'k8s.object.name', name, 'k8s.cluster.name', cluster,
+            'k8s.namespace.name', namespace, 'k8s.pod.phase', 'Running', 'k8s.pod.ready', ready::text,
+            'k8s.pod.restart_count', '0', 'k8s.pod.ip', '10.123.42.99',
+            'k8s.deployment.ready_replicas', '2', 'k8s.deployment.replicas', '2', 'k8s.service.type', 'ClusterIP',
+            'k8s.watch.type', watch_type),
+          now() - age * interval '1 second'
+        FROM (VALUES
+          ('default','checkout-abc','Pod','fixture-lab','signaldeck-lab',12,false,'MODIFIED'),
+          ('default','checkout-abc','Pod','fixture-lab','signaldeck-lab',2,true,'MODIFIED'),
+          ('default','checkout','Deployment','fixture-lab','signaldeck-lab',2,true,'MODIFIED'),
+          ('default','inventory','Service','fixture-lab','signaldeck-lab',2,true,'MODIFIED'),
+          ('default','stale-pod','Pod','fixture-lab','signaldeck-lab',110,true,'MODIFIED'),
+          ('default','deleted-pod','Pod','fixture-lab','signaldeck-lab',10,true,'MODIFIED'),
+          ('default','deleted-pod','Pod','fixture-lab','signaldeck-lab',1,true,'DELETED'),
+          ('default','hidden-cluster','Pod','other-cluster','signaldeck-lab',1,true,'MODIFIED'),
+          ('default','hidden-namespace','Pod','fixture-lab','other-namespace',1,true,'MODIFIED'),
+          ('other','hidden-workspace','Pod','fixture-lab','signaldeck-lab',1,true,'MODIFIED')
+        ) AS fixtures(workspace,name,kind,cluster,namespace,age,ready,watch_type)
+      `);
+      const kubernetesPath = "/v1/project-kubernetes";
+      assert.equal((await requestFeed(kubernetesPath, projectSpansKey)).status, 401);
+      assert.equal((await requestFeed("/v1/telemetry", kubernetesKey)).status, 401);
+      assert.equal((await requestFeed(kubernetesPath + "?workspace=other", kubernetesKey)).status, 400);
+      assert.equal((await requestFeed(kubernetesPath, kubernetesKey, "POST")).status, 405);
+      const inventoryResponse = await requestFeed(kubernetesPath, kubernetesKey);
+      assert.equal(inventoryResponse.status, 200);
+      const scopedInventory = await inventoryResponse.json();
+      assert.equal(scopedInventory.workspace_id, "default");
+      assert.deepEqual(scopedInventory.resources.map(resource => resource.name).sort(), ["checkout", "checkout-abc", "inventory"]);
+      assert.equal(scopedInventory.resources.find(resource => resource.name === "checkout-abc").ready, true);
+      assert.doesNotMatch(JSON.stringify(scopedInventory), /private fixture|10\.123\.42\.99/);
+      // First navigation starts a cold dashboard. Check HTTP status and actual
+      // inventory readiness independently of unrelated asset load events.
+      const inventoryStart = performance.now();
+      const inventoryPage = await page.goto(production.origin + "/kubernetes", {
+        waitUntil: "domcontentloaded", timeout: 20_000,
+      });
+      assert.equal(inventoryPage?.status(), 200);
+      t.diagnostic(`Kubernetes first navigation ${Math.round(performance.now() - inventoryStart)}ms to DOMContentLoaded`);
+      await page.getByRole("heading", { name: "fixture-lab", exact: true }).waitFor();
+      await page.getByText("Receiving inventory", { exact: true }).waitFor();
+      await page.getByText("checkout-abc", { exact: true }).waitFor();
+      await page.getByText("2/2 ready", { exact: true }).waitFor();
+      await page.getByText("ClusterIP", { exact: true }).waitFor();
+      t.diagnostic(`Kubernetes visible inventory ${Math.round(performance.now() - inventoryStart)}ms from navigation`);
+      failKubernetesFeed = true;
+      await page.reload();
+      await page.getByText("Inventory feed unavailable", { exact: true }).waitFor();
+      assert.equal(await page.getByText("checkout-abc", { exact: true }).count(), 0);
+      failKubernetesFeed = false;
+      const labKubernetes = page.getByRole("link", { name: "Open Lab Kubernetes" });
+      assert.equal(await labKubernetes.getAttribute("href"), app.origin + "/kubernetes");
+      assert.equal(await page.getByText("No cluster connected", { exact: true }).count(), 0);
+      await labKubernetes.click();
+      await page.getByRole("heading", { name: "Connected cluster", exact: true }).waitFor();
+      assert.equal(new URL(page.url()).origin, app.origin);
       await page.goto(production.origin + "/");
       await page.getByRole("link", { name: "View project alerts" }).click();
       const picker = page.getByRole("button", { name: /^Filter projects,/ });
@@ -582,8 +713,32 @@ test("disposable browser completes a linked incident and retains its resolution 
       await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
 
       await page.goto(production.origin + "/correlation?project=lab&project=gcp-fixture-project");
+      await page.getByRole("link", { name: "Review VM failover evidence" }).click();
+      await page.waitForURL(url => url.pathname === "/correlation/vm-failover");
+      assert.deepEqual(new URL(page.url()).searchParams.getAll("project"), ["lab", "gcp-fixture-project"]);
+      await page.getByRole("link", { name: "Back to Correlation" }).click();
+      await page.waitForURL(url => url.pathname === "/correlation");
+      assert.deepEqual(new URL(page.url()).searchParams.getAll("project"), ["lab", "gcp-fixture-project"]);
       await labSection.getByRole("heading", { name: "Observed failed paths" }).waitFor();
       await labSection.locator(".project-path").filter({ hasText: "inventory" }).waitFor();
+      const map = labSection.getByRole("figure", { name: "Application flow", exact: true });
+      const inventory = map.getByRole("button", { name: /Service · lab inventory/ });
+      await inventory.focus();
+      await inventory.press("Enter");
+      assert.equal(await inventory.getAttribute("aria-pressed"), "true");
+      const connection = map.getByRole("region", { name: "Selected component evidence" });
+      const spanLink = connection.getByRole("link", { name: "Open supporting trace" });
+      await spanLink.waitFor();
+      const mappedTrace = new URL(await spanLink.getAttribute("href"), production.origin);
+      assert.equal(mappedTrace.searchParams.get("trace"), failure.traceId);
+      assert.ok(mappedTrace.searchParams.has("at"));
+      const cloudMap = page.locator("#project-source-cloud-run-spacical-interiors").locator("xpath=ancestor::section")
+        .getByRole("figure", { name: "Application flow", exact: true });
+      await cloudMap.getByRole("button", { name: /Revision.*spacical-interiors-fixture/ }).waitFor();
+      await cloudMap.getByRole("button", { name: /Unidentified dependency/ }).waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.setViewportSize({ width: 1280, height: 720 });
       await page.getByRole("heading", { name: "Server errors by revision" }).first().waitFor();
       await labSection.getByRole("link", { name: "Open trace" }).click();
       await page.waitForURL(url => url.pathname === "/traces" && url.searchParams.get("trace") === failure.traceId);
@@ -593,7 +748,7 @@ test("disposable browser completes a linked incident and retains its resolution 
       await labSection.getByRole("heading", { name: "Lab trace outcomes" }).waitFor();
       await page.getByText("This connection supplies request logs.", { exact: false }).first().waitFor();
       const spacicalRequests = page.getByRole("region", { name: "Spacical Interiors", exact: true }).first();
-      await spacicalRequests.getByText("0123456789abcdef0123456789abcdef", { exact: true }).waitFor();
+      await spacicalRequests.locator("code").filter({ hasText: appTraceFixture.traceId }).waitFor();
       const nativeTrace = spacicalRequests.getByRole("link", { name: "Open Trace Explorer" });
       assert.match(await nativeTrace.getAttribute("href"), /console\.cloud\.google\.com.*project=fixture-project/);
       assert.equal(await labSection.getByText(/private fixture/).count(), 0);
@@ -624,7 +779,54 @@ test("disposable browser completes a linked incident and retains its resolution 
       await requestLogs.getByText("stderr", { exact: true }).waitFor();
       assert.equal(await requestLogs.getByText("stderr", { exact: true }).count(), 1);
       assert.equal(await requestLogs.getByText(/private fixture container body/).count(), 0);
+      await requestLogs.getByText(/Matched GET request.*HTTP 503/).waitFor();
+      await requestLogs.getByText(/Matched span/).waitFor();
+      await requestLogs.getByText("stderr-event", { exact: true }).waitFor();
+      await requestLogs.getByRole("link", { name: "Open matched trace" }).click();
+      await page.waitForURL(url => url.pathname === "/traces" && url.searchParams.get("trace") === appTraceFixture.traceId);
+      await appSpanView.locator(".waterfall-row").first().waitFor();
+      assert.equal(await appSpanView.locator(".trace-link").count(), 1);
+      assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
       assert.equal(await labSection.count(), 0);
+
+      const olderTrace = randomBytes(16).toString("hex");
+      await db.query(`
+        INSERT INTO public.telemetry_events
+          (workspace_id, signal_type, service_name, environment, message, trace_id, span_id,
+           duration_ms, status_code, attributes, observed_at)
+        SELECT 'default', 'trace', 'trace-picker-fixture', 'lab', 'POST',
+          CASE WHEN i = 0 THEN $1 ELSE md5($1 || i::text) END, left(md5(i::text), 16),
+          17, 200, '{"http.request.method":"POST","otel.span.kind":2}',
+          CASE WHEN i = 0 THEN now() - interval '30 minutes' ELSE now() - i * interval '2 seconds' END
+        FROM generate_series(0, 51) AS i
+      `, [olderTrace]);
+      await page.goto(production.origin + "/traces?project=lab&minutes=60");
+      const labTraceLinks = labSection.locator(".trace-link");
+      const waterfall = labSection.locator(".project-trace-layout article");
+      await labTraceLinks.first().waitFor();
+      assert.equal(await labTraceLinks.count(), 50);
+      const firstTraceHref = await labTraceLinks.first().getAttribute("href");
+      const secondTraceHref = await labTraceLinks.nth(1).getAttribute("href");
+      const firstTraceId = new URL(firstTraceHref, production.origin).searchParams.get("trace");
+      const secondTraceId = new URL(secondTraceHref, production.origin).searchParams.get("trace");
+      assert.notEqual(firstTraceId, secondTraceId);
+      await waterfall.getByText(firstTraceId, { exact: true }).waitFor();
+      await labTraceLinks.nth(1).getByText("POST · HTTP 200", { exact: true }).waitFor();
+      assert.equal(await labTraceLinks.nth(1).locator("time").count(), 1);
+      await labTraceLinks.nth(1).click();
+      await waterfall.getByText(secondTraceId, { exact: true }).waitFor();
+      assert.equal(await waterfall.getByText(firstTraceId, { exact: true }).count(), 0);
+      await page.goto(production.origin + "/traces?project=lab&minutes=60&trace=" + olderTrace);
+      await waterfall.getByText(olderTrace, { exact: true }).waitFor();
+      assert.equal(await labTraceLinks.count(), 51);
+      assert.equal(await labTraceLinks.first().getAttribute("aria-current"), "page");
+      await page.getByRole("link", { name: "15 min", exact: true }).click();
+      await labSection.getByText("The selected trace is unavailable for Lab in this time range.").waitFor();
+      assert.equal(await waterfall.count(), 0);
+      assert.equal(await labTraceLinks.count(), 50);
+      await page.getByRole("link", { name: "1 hour", exact: true }).click();
+      await waterfall.getByText(olderTrace, { exact: true }).waitFor();
+      await db.query("DELETE FROM public.telemetry_events WHERE workspace_id = 'default' AND service_name = 'trace-picker-fixture'");
 
       failProjectSpans = true;
       await page.goto(production.origin + "/traces");
@@ -720,6 +922,60 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.equal(await persistEndpointObservation(probeClient, probeTarget, failureSample), "opened");
       assert.equal(await persistEndpointObservation(probeClient, probeTarget, failureSample), "duplicate");
 
+      const auditTarget = endpointAuditTarget(probeTarget, {
+        SIGNALDECK_GCP_PROJECT_ID: "fixture-project",
+        SIGNALDECK_CLOUD_RUN_REGION: "us-central1",
+        SIGNALDECK_ENDPOINT_AUDIT_LOG_VIEW: "projects/fixture-project/locations/global/buckets/fixture/views/endpoint-audit",
+      });
+      const auditTimestamp = new Date(probeStart - 86_000).toISOString();
+      const auditOptions = {
+        token: "fixture",
+        fetcher: async () => Response.json({ entries: [{
+          insertId: "fixture-iap-update",
+          timestamp: auditTimestamp,
+          logName: "projects/fixture-project/logs/cloudaudit.googleapis.com%2Factivity",
+          resource: { type: "cloud_run_revision", labels: {
+            project_id: "fixture-project", location: "us-central1", service_name: "spacical-interiors",
+          } },
+          protoPayload: { private: "private fixture audit field" },
+        }] }),
+      };
+      await assert.rejects(probeClient.query("SELECT * FROM public.endpoint_audit_targets"), error => error.code === "42501");
+      for (const mismatch of [
+        { workspace: "other" }, { region: "us-west1" }, { service: "unrelated-service" }, { project: "other-project" },
+      ]) {
+        await assert.rejects(captureEndpointAudit(probeClient, { ...auditTarget, ...mismatch }, auditOptions),
+          error => error.code === "42501");
+      }
+      assert.equal(await captureEndpointAudit(probeClient, auditTarget, {
+        token: "fixture", fetcher: async () => Response.json({}),
+      }), false);
+
+      const concurrentProbeClient = new pg.Client({ connectionString: probeUrl.href });
+      await concurrentProbeClient.connect();
+      try {
+        const results = await Promise.all([
+          captureEndpointAudit(probeClient, auditTarget, auditOptions),
+          captureEndpointAudit(concurrentProbeClient, auditTarget, auditOptions),
+        ]);
+        assert.deepEqual(results.sort(), [false, true]);
+      } finally {
+        await concurrentProbeClient.end();
+      }
+      const { rows: [auditFinding] } = await db.query(`
+        SELECT i.initiating_change, i.initiating_actor, e.payload
+        FROM public.investigations i
+        JOIN public.investigation_evidence e ON i.id = e.investigation_id AND i.workspace_id = e.workspace_id
+        WHERE e.source_event_id = 'cloud-run-audit:fixture-iap-update'
+      `);
+      assert.equal(auditFinding.initiating_change, null);
+      assert.equal(auditFinding.initiating_actor, null);
+      assert.deepEqual(auditFinding.payload, {
+        provider: "cloud_run_audit", project: "fixture-project", region: "us-central1",
+        service: "spacical-interiors", provider_insert_id: "fixture-iap-update",
+        method: "google.cloud.run.v1.Services.ReplaceService", iap_enabled: true,
+      });
+
       const availabilityPath = "/v1/project-availability?workspace=spacical-production";
       assert.equal((await requestFeed(availabilityPath, alertFeedKey)).status, 401);
       assert.equal((await requestFeed("/v1/project-availability?workspace=other", projectArchiveKey)).status, 404);
@@ -748,6 +1004,15 @@ test("disposable browser completes a linked incident and retains its resolution 
       const incidentRca = detectedRow.getByRole("link", { name: "Review saved RCA" });
       assert.equal(await incidentRca.getAttribute("href"), detectedRca);
       await incidentRca.click();
+      const changeStep = page.getByRole("button", { name: /Change Change records available/ });
+      await changeStep.click();
+      const changeDrawer = page.getByRole("dialog", { name: "Change records available" });
+      await changeDrawer.getByText("Causal link unverified", { exact: true }).waitFor();
+      await changeDrawer.getByRole("button", { name: /Cloud Run audit recorded a service update enabling IAP/ }).click();
+      await changeDrawer.waitFor({ state: "hidden" });
+      const openRecord = page.locator("#preserved-evidence .evidence-record[open]");
+      await openRecord.getByText("cloud-run-audit:fixture-iap-update", { exact: true }).waitFor();
+      assert.equal(await page.getByText(/private fixture audit field/).count(), 0);
       const failureStep = page.getByRole("button", { name: /Failure Mechanism identified/ });
       await failureStep.click();
       const drawer = page.getByRole("dialog", { name: "Mechanism identified" });
@@ -759,9 +1024,16 @@ test("disposable browser completes a linked incident and retains its resolution 
       await drawer.getByRole("button", { name: /Public endpoint check failed/ }).click();
       await drawer.waitFor({ state: "hidden" });
       await page.getByText(/iap_oauth_credentials_missing/).waitFor();
-      assert.ok(await page.locator(".evidence-record[open] summary").evaluate(element => element === document.activeElement));
+      const failureRecord = page.locator(".evidence-record[open] summary").filter({ hasText: "Public endpoint check failed" });
+      assert.ok(await failureRecord.evaluate(element => element === document.activeElement));
       assert.equal(await page.getByText(/private fixture body/).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.getByRole("link", { name: "Application flow around failure" }).click();
+      await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
+      await page.getByRole("figure", { name: "Application flow", exact: true }).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("at"), failureSample.observedAt);
+      assert.equal(await page.locator("#project-source-cloud-run-spacical-admin").count(), 0);
+      await page.goto(restartedProduction.origin + detectedRca);
       await page.getByRole("link", { name: "Request logs around failure" }).click();
       await page.getByRole("navigation", { name: "Incident time range" }).getByText(/spacical-interiors/).waitFor();
       await page.getByRole("heading", { name: "Request logs" }).waitFor();
@@ -916,7 +1188,8 @@ test("disposable browser completes a linked incident and retains its resolution 
       const [snapshot, deniedProbe, deny, acceptedProbe, allow] = egress.logs.resourceLogs[0].scopeLogs[0].logRecords;
       async function sendObservations(observations, path = "/v1/network-evidence", key = networkKey, status = 202) {
         const resource = egress.logs.resourceLogs[0].resource;
-        const response = await fetch(ingest.origin + path, {
+        const origin = path === "/v1/network-evidence" ? networkReceiver.origin : ingest.origin;
+        const response = await fetch(origin + path, {
           method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
           body: JSON.stringify({ resourceLogs: [{ resource, scopeLogs: [{ logRecords: observations }] }] }),
         });
@@ -991,8 +1264,26 @@ test("disposable browser completes a linked incident and retains its resolution 
       assert.ok(displayed.includes("Source ID: " + policy[0].id));
       // In Autopilot the cause can be a NoSNAT destination policy even with the managed agent present.
       await db.query("DELETE FROM public.telemetry_events WHERE workspace_id='default'");
-      const autopilot = rawGkeEgressFixture();
+      const autopilot = sharedVpcEgressFixture();
+      autopilot.attempts.receiver.vpc = autopilot.vpc;
       await postTrace({ body: autopilot.traces, count: 4 });
+      const { control, ...passiveAttempts } = autopilot.attempts;
+      const denial = buildEgressEvidence(passiveAttempts, autopilot.entries, autopilot.snapshot);
+      assert.equal(denial.status, "firewall_denied");
+      const denialLogs = denial.payload.resourceLogs[0].scopeLogs[0].logRecords;
+      await sendObservations(denialLogs);
+      await page.reload();
+      await panel.getByText("Node-source connectivity and application recovery are unverified.").waitFor();
+      await panel.getByText("Shared VPC path", { exact: true }).waitFor();
+      await panel.getByText("fixture-workload", { exact: true }).waitFor();
+      await panel.getByText("fixture-network-host/shared-services", { exact: true }).waitFor();
+      await panel.getByText("fixture-data", { exact: true }).waitFor();
+      await panel.getByText("Open technical RCA", { exact: true }).click();
+      await panel.getByText("Firewall denial confirmed", { exact: true }).waitFor();
+      await panel.getByText("Original record: gcp-firewall:fixture-network-host:fixture-firewall-deny", { exact: true }).waitFor();
+      assert.equal(await panel.getByRole("figure", { name: "Traffic diagram" }).count(), 0);
+      // A late control can corroborate the already stored passive denial.
+
       const unrelatedPolicy = structuredClone(autopilot.snapshot);
       unrelatedPolicy.policies[0].spec.destinations[0].cidr = "203.0.113.0/24";
       const partial = buildEgressEvidence(autopilot.attempts, autopilot.entries, unrelatedPolicy);
@@ -1013,7 +1304,7 @@ test("disposable browser completes a linked incident and retains its resolution 
       await panel.getByRole("heading", { name: "GKE Pod traffic lacked IP masquerading" }).waitFor();
       await panel.getByText(/GKE Autopilot NoSNAT policy preserved the Pod source for this destination/).first().waitFor();
       await panel.getByText("Original record: k8s:fixture-nat-policy:42", { exact: true }).waitFor();
-      await panel.getByText("Original record: gcp-firewall:fixture-project:fixture-firewall-deny", { exact: true }).waitFor();
+      await panel.getByText("Original record: gcp-firewall:fixture-network-host:fixture-firewall-deny", { exact: true }).waitFor();
       await panel.getByText("198.51.100.23/32", { exact: true }).waitFor();
       await panel.getByRole("link", { name: "GKE configuration record", exact: true }).click();
       const targeted = panel.locator(".rca-source-list li:target");

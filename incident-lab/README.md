@@ -17,124 +17,20 @@ traffic-generator
         |          +-- watches signaldeck-lab pods, deployments and events
         |
         v
-https://signaldeck-mauve.vercel.app/api/otel
+Approved Cloud Run ingest origin
               |
               v
           SignalDeck
 ```
 
-## Recommended deployment: one command
+## Deployment boundary
 
-Requirements:
-
-- Google Cloud CLI (`gcloud`)
-- `kubectl`
-- a personal GCP project with billing enabled
-- the same SignalDeck ingestion key configured in Vercel
-
-From the repository root:
-
-```powershell
-cd F:\signaldeck
-git checkout main
-git pull origin main
-
-.\incident-lab\setup-gcp.ps1 `
-  -ProjectId "YOUR_PERSONAL_GCP_PROJECT_ID" `
-  -IngestionKey "YOUR_SIGNALDECK_INGESTION_KEY"
-```
-
-The script enables GKE, Artifact Registry, and Cloud Build; creates an Artifact Registry repository; builds both application images; creates a GKE Autopilot cluster named `signaldeck-lab`; deploys the OpenTelemetry collector; deploys checkout and inventory; and starts continuous traffic every two seconds.
-
-Default region: `us-central1`.
+The [release runbook](../docs/enterprise-rc1/operations.md) and [collector prerequisites](../docs/live-gke-integration.md) apply. The Lab provisioning script can create billable resources and overwrite workloads. Keep it out of the existing pilot. It is for an explicitly approved fresh disposable project only, uses mutable Lab tags and assumes an existing Cloud Run ingest service in the selected project and region. Supply the matching ingestion credential through a protected process environment. Never pass a key on the command line.
 
 ## Validate the live lab
 
-```powershell
-kubectl -n signaldeck-lab get pods
-kubectl -n signaldeck-system get pods
-kubectl -n signaldeck-system logs deployment/signaldeck-collector --tail=100
-```
+Verify the intended cluster context, collector and workload readiness, current image IDs and approved destination without printing secrets. Open Traces, Kubernetes and Incidents in the authenticated Lab dashboard. Compare fresh source IDs, timestamps and checkout to inventory spans.
 
-Open:
+## Controlled scenarios
 
-- https://signaldeck-mauve.vercel.app/traces
-- https://signaldeck-mauve.vercel.app/kubernetes
-- https://signaldeck-mauve.vercel.app/incidents
-
-Healthy traffic should continuously create real checkout -> inventory distributed traces.
-
-## Controlled incident scenarios
-
-Use the scenario runner:
-
-```powershell
-.\incident-lab\failure-scenarios.ps1 -Scenario latency
-.\incident-lab\failure-scenarios.ps1 -Scenario error
-.\incident-lab\failure-scenarios.ps1 -Scenario flaky
-.\incident-lab\failure-scenarios.ps1 -Scenario restart
-.\incident-lab\failure-scenarios.ps1 -Scenario scale-down
-```
-
-Return the lab to healthy state:
-
-```powershell
-.\incident-lab\failure-scenarios.ps1 -Scenario recover
-```
-
-A single lab checkout request with `x-failure-mode: dependency-error` makes the existing inventory endpoint return HTTP 500. Checkout returns HTTP 500 and exports one structured response-handling log on its server span. The investigator can cite the log, checkout span, and dependency span together.
-
-### Expected evidence
-
-`latency` should increase checkout trace duration and expose the slow dependency in the trace waterfall.
-
-`error` should create failed checkout traces and an incident candidate.
-
-`flaky` should create intermittent failed traces and changing error-rate evidence.
-
-`restart` should produce Deployment/Pod/Event evidence without intentionally breaking the application for long.
-
-`scale-down` removes inventory replicas, causing dependency failures and Kubernetes deployment evidence.
-
-## Manual request testing
-
-```powershell
-kubectl -n signaldeck-lab port-forward service/checkout 8088:8080
-```
-
-Then:
-
-```powershell
-Invoke-RestMethod -Method Post -Uri "http://localhost:8088/checkout"
-Invoke-WebRequest -Method Post -Uri "http://localhost:8088/checkout" -Headers @{ "x-failure-mode" = "latency" }
-Invoke-WebRequest -Method Post -Uri "http://localhost:8088/checkout" -Headers @{ "x-failure-mode" = "error" }
-```
-
-## Remove application workloads
-
-```powershell
-kubectl delete namespace signaldeck-lab
-kubectl delete namespace signaldeck-system
-kubectl delete clusterrole signaldeck-lab-reader --ignore-not-found
-kubectl delete clusterrolebinding signaldeck-lab-reader --ignore-not-found
-```
-
-## Delete the GKE cluster when finished
-
-This is the important cost-control step:
-
-```powershell
-gcloud container clusters delete signaldeck-lab `
-  --location=us-central1 `
-  --project=YOUR_PERSONAL_GCP_PROJECT_ID
-```
-
-Optionally delete the Artifact Registry repository as well:
-
-```powershell
-gcloud artifacts repositories delete signaldeck-lab `
-  --location=us-central1 `
-  --project=YOUR_PERSONAL_GCP_PROJECT_ID
-```
-
-The lab contains no persistent business database and is intended only for controlled SignalDeck testing.
+Obtain approval before any failure injection. Use a **single** Lab checkout request with the `x-failure-mode: dependency-error` header in an isolated, approved drill. Inventory should return HTTP 500 and checkout should return HTTP 500 and emit a structured response-handling log. The investigator can cite the log, checkout span and dependency span together. Follow with a healthy request and verify the saved investigation survives recovery. Do not use the bulk failure, scaling, restart or deletion scripts during acceptance. Cleanup needs separate authorization.

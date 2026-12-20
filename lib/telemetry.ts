@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { workspaceId } from "./workspace";
 import { getReadApiIdentityToken } from "./read-api-auth";
 
@@ -35,8 +36,11 @@ function supabaseConfig() {
 }
 
 export async function saveTelemetry(records: TelemetryRecord[]) {
+  if (records.some(record => workspaceId(record.workspace_id) !== workspaceId())) {
+    throw new Error("Telemetry workspace mismatch");
+  }
   const normalized = records.map((record) => ({
-    workspace_id: workspaceId(record.workspace_id), signal_type: record.signal_type, service_name: record.service_name,
+    workspace_id: workspaceId(), signal_type: record.signal_type, service_name: record.service_name,
     environment: record.environment, severity: record.severity ?? null, message: record.message,
     trace_id: record.trace_id ?? null, span_id: record.span_id ?? null, parent_span_id: record.parent_span_id ?? null,
     duration_ms: record.duration_ms ?? null, status_code: record.status_code ?? null, attributes: record.attributes ?? {}, observed_at: record.observed_at,
@@ -48,21 +52,18 @@ export async function saveTelemetry(records: TelemetryRecord[]) {
     headers: { apikey: config.key, Authorization: `Bearer ${config.key}`, "Content-Type": "application/json", Prefer: "return=minimal" },
     body: JSON.stringify(normalized), cache: "no-store",
   });
-  if (!response.ok) throw new Error(`Supabase insert failed: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw new Error(`Supabase insert failed: ${response.status}`);
   return { backend: "supabase", accepted: normalized.length };
 }
 
 export async function readTelemetry(limit = 100, signalType?: SignalType, requestedWorkspace?: string, view?: "applications" | "investigation" | "history", traceFilters?: { minutes?: number; service?: string; errorsOnly?: boolean; from?: string; to?: string }) {
   const safeLimit = Math.max(1, Math.min(limit, 500));
   const selectedWorkspace = workspaceId(requestedWorkspace);
+  if (selectedWorkspace !== workspaceId()) throw new Error("Telemetry workspace mismatch");
   const readApiUrl = process.env.SIGNALDECK_READ_API_URL;
   if (readApiUrl) {
     const key = process.env.SIGNALDECK_READ_API_KEY;
     if (!key) throw new Error("SIGNALDECK_READ_API_KEY is required when the read API is configured");
-    // The read API fixes the workspace server-side. Never allow a caller to choose another tenant.
-    if (selectedWorkspace !== (process.env.SIGNALDECK_WORKSPACE_ID ?? "default")) {
-      throw new Error("Requested workspace does not match the configured read API workspace");
-    }
     const endpoint = new URL("/v1/telemetry", readApiUrl);
     endpoint.searchParams.set("limit", String(safeLimit));
     if (signalType) endpoint.searchParams.set("type", signalType);
@@ -84,11 +85,13 @@ export async function readTelemetry(limit = 100, signalType?: SignalType, reques
     const response = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${key}`, "X-Serverless-Authorization": identityToken },
       cache: "no-store",
-      signal: AbortSignal.timeout(10000),
+      redirect: "error", signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error(`Telemetry read API returned HTTP ${response.status}`);
     const result = (await response.json()) as { records?: TelemetryRecord[] };
-    if (!Array.isArray(result.records)) throw new Error("Unexpected telemetry read API response");
+    if (!Array.isArray(result.records) || result.records.some(record => record?.workspace_id !== selectedWorkspace)) {
+      throw new Error("Unexpected telemetry read API response");
+    }
     return result.records;
   }
   const config = supabaseConfig();
@@ -104,7 +107,7 @@ export async function readTelemetry(limit = 100, signalType?: SignalType, reques
       next: { revalidate: 10 },
     },
   );
-  if (!response.ok) throw new Error(`Supabase query failed: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw new Error(`Supabase query failed: ${response.status}`);
   return (await response.json()) as TelemetryRecord[];
 }
 
@@ -136,7 +139,7 @@ export async function readTelemetryCoverage(window: { from: string; to: string }
     const response = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${key}`, "X-Serverless-Authorization": token },
       cache: "no-store",
-      signal: AbortSignal.timeout(10000),
+      redirect: "error", signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) {
       console.error("SignalDeck historical coverage unavailable", response.status);
@@ -150,9 +153,20 @@ export async function readTelemetryCoverage(window: { from: string; to: string }
   }
 }
 
+function verifyBearer(request: Request, expected?: string) {
+  if (!expected) return false;
+  const actual = Buffer.from(request.headers.get("authorization") ?? "");
+  const key = Buffer.from(`Bearer ${expected}`);
+  return actual.length === key.length && timingSafeEqual(actual, key);
+}
+
+export function verifyTelemetryReadKey(request: Request) {
+  const key = process.env.SIGNALDECK_TELEMETRY_READ_KEY;
+  return key !== process.env.SIGNALDECK_INGESTION_KEY && verifyBearer(request, key);
+}
+
 export function verifyIngestionKey(request: Request) {
-  const expected = process.env.SIGNALDECK_INGESTION_KEY;
-  return Boolean(expected) && request.headers.get("authorization") === `Bearer ${expected}`;
+  return verifyBearer(request, process.env.SIGNALDECK_INGESTION_KEY);
 }
 
 export function valueOf(attributeList: Array<{ key?: string; value?: Record<string, unknown> }> | undefined, key: string) {

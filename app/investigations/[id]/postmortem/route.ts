@@ -19,7 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
 
   const { investigation, evidence } = result.data;
-  return new Response(investigationPostmortem(investigation, evidence), {
+  return new Response(investigationPostmortem(investigation, evidence, result.data.evidence_truncated), {
     headers: {
       ...headers,
       "Content-Type": "text/markdown; charset=utf-8",

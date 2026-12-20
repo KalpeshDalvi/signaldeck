@@ -46,7 +46,7 @@ async function archiveFetch<T>(path: string): Promise<ArchiveRead<T>> {
     if (!idToken) return { status: "unavailable", data: null };
     const response = await fetch(url, {
       headers: { Authorization: `Bearer ${key}`, "X-Serverless-Authorization": idToken },
-      cache: "no-store",
+      cache: "no-store", redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
     if (response.status === 404) return { status: "not_found", data: null };
@@ -68,6 +68,7 @@ export async function listArchivedInvestigations(limit = 30): Promise<ArchiveRea
 export async function getArchivedInvestigation(id: string): Promise<ArchiveRead<{
   investigation: ArchivedInvestigation;
   evidence: ArchivedEvidence[];
+  evidence_truncated?: boolean;
 }>> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { status: "not_found", data: null };
   return archiveFetch(`/v1/investigations/${id}`);

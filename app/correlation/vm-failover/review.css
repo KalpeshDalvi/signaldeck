@@ -1,0 +1,33 @@
+.vm-failover-review {
+  display: grid;
+  gap: 16px;
+}
+
+.vm-failover-review :is(code, dd) {
+  overflow-wrap: anywhere;
+}
+
+.vm-failover-path {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  padding: 0;
+  list-style-position: inside;
+}
+
+.vm-failover-path li {
+  padding: 12px;
+  border: 1px solid var(--line, #29374c);
+  border-radius: 10px;
+}
+
+.vm-failover-path small,
+.vm-failover-reference dt {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted, #a1b0c6);
+}
+
+.vm-failover-reference dd {
+  margin-inline-start: 0;
+}

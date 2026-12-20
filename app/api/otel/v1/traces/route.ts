@@ -11,9 +11,7 @@ export async function POST(request: Request) {
     const records = normalizeOtlpTraces(payload);
     const result = await saveTelemetry(records);
     return NextResponse.json(result, { status: 202 });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Invalid OTLP traces";
-    console.error("SignalDeck OTLP traces ingestion failed", { message, stack: error instanceof Error ? error.stack : undefined });
-    return NextResponse.json({ error: message }, { status: 400 });
+  } catch {
+    return NextResponse.json({ error: "Invalid OTLP traces" }, { status: 400 });
   }
 }
