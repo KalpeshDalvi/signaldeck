@@ -1,6 +1,6 @@
 # SignalDeck RC1 security checkpoint
 
-December 19, 2026 Central. The collector security update is live in the Lab. The application release remains staged locally. Customer onboarding and PCI assessment are separate decisions.
+December 19–20, 2026 Central. The collector security update is live in the Lab. Four core images are staged in the existing Artifact Registry. The Lab app candidates remain local. Customer onboarding and PCI assessment are separate decisions.
 
 ## Change record
 
@@ -8,6 +8,12 @@ December 19, 2026 Central. The collector security update is live in the Lab. The
 - A server-side dry run preceded the rolling update in the existing signaldeck-lab cluster. The prior ConfigMap was retained. The new immutable signaldeck-collector-config-rc1-167 references the existing receiver through the otlp-endpoint Secret entry. The original ingestion key was preserved. The target was verified against Cloud Run service metadata. Only the image, collector config reference, endpoint reference and rollout safety settings changed. The previous image is the baseline in the [December 17 inventory](release-inventory.json).
 - Running revision 12 reported the pinned 0.167.0 digest, one ready replica and zero restarts. Keep the original 60-second Kubernetes object pulls on this cluster. Applying the generic Lab template with its 15-second interval would increase polling fourfold. No new VPC, IAM, shared SQL, scheduled job, Cloud Run or monitored application change.
 - The collector reported deprecated receiver/exporter aliases and batch processor warnings. No export failure was observed in the bounded post-rollout log review. Revalidate replacement settings in isolation before a future upstream upgrade.
+
+## Core image publication on December 20
+
+The dashboard, ingest, read API and investigator images were published under new RC1 tags in the existing SignalDeck repository. Each registry digest matched the corresponding scanned manifest. All 17 earlier images and their tags were preserved. The [inventory](security-inventory.json) lists four verified references and two local-only builds. Use the digest references for any approved promotion. Publishing did not deploy these images or switch service traffic.
+
+The endpoint probe's rollback image path in the [baseline inventory](release-inventory.json) was corrected to use the existing investigator package in the signaldeck-lab repository. The digest was correct. No job definition was changed.
 
 ## Runtime evidence
 
@@ -19,8 +25,8 @@ Both dashboards redirected an anonymous client to sign-in. The private reader an
 
 ## Artifacts and recovery
 
-The [new local inventory](security-inventory.json) records six verified manifest digests and checksums for locally generated CycloneDX bills of materials. The two Lab runtimes were rebuilt with krb5-libs 1.22.5-r0 to address CVE-2026-155441. All six runtimes and the pinned collector returned no reported package or secret findings in the refreshed scan. Scans have limited coverage. Offline startup checks, 501-span retry, synthetic SQL restore and Lab dependency tests passed again. The latest checked automated Cloud SQL backup succeeded. The instance is zonal with encrypted connections required and point-in-time recovery off.
+The [artifact inventory](security-inventory.json) records six verified manifest digests and checksums for locally generated CycloneDX bills of materials. The two Lab runtimes were rebuilt with krb5-libs 1.22.5-r0 to address CVE-2026-155441. All six runtimes and the pinned collector returned no reported package or secret findings in the refreshed scan. Scans have limited coverage. Offline startup checks, 501-span retry, synthetic SQL restore and Lab dependency tests passed again. The latest checked automated Cloud SQL backup succeeded. The instance is zonal with encrypted connections required and point-in-time recovery off.
 
 **Rollback control.** Recheck cluster context, current revision, active ConfigMap and image digest. If revision 12 causes failed deliveries or missing inventory, the authorized operator can restore only the collector Deployment to revision 11 using rollout undo in signaldeck-system, confirm rollout readiness and compare exporter counts and the latest stored observation for each signal. Restore the prior ConfigMap reference as part of that revision. Leave the additive endpoint entry intact. The prior image has known security findings, so limit rollback duration and escalate immediately. No live rollback was exercised.
 
-**Open gates.** Obtain explicit authorization for publication to the shared registry and verify approved signing and provenance before any application promotion. Require workload identity and ingress review, source and receiver field allowlists, evidence export controls, tenant-specific access and retention tests, managed recovery and operational acceptance. The dedicated network receiver, Shared VPC deployment and cross-project writer remain outside this change. Keep AI and autonomous actions disabled. See the [security decisions](security-review.md) and [operations runbook](operations.md).
+**Open gates.** Verify approved signing and provenance before any application promotion. Obtain separate deployment authorization. Require workload identity and ingress review, source and receiver field allowlists, evidence export controls, tenant-specific access and retention tests, managed recovery and operational acceptance. The dedicated network receiver, Shared VPC deployment and cross-project writer remain outside this change. Keep AI and autonomous actions disabled. See the [security decisions](security-review.md) and [operations runbook](operations.md).

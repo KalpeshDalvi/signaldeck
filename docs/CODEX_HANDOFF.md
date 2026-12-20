@@ -1,8 +1,8 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
-## 2026-12-19 Central • Merged RC1 and upgraded the Lab collector
+## 2026-12-20 Central • RC1 core images published and Lab collector upgraded
 
-Start with the [security checkpoint](enterprise-rc1/security-checkpoint.md) and [current issue ledger](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7820854169). PR #44 merged at 1bfefd4 and all five main checks passed. GKE collector revision 12 is live with a separate immutable ConfigMap and 60-second pulls. Revision 11 remains the rollback target. The six application images remain local. Preserve existing Cloud Run and job digests, credentials, IAM, WIF and Spacical. No new workspace grants or shared migration. Review customer isolation, egress controls, approved artifact signing and recovery before promotion.
+Start with the [security checkpoint](enterprise-rc1/security-checkpoint.md) and [current issue ledger](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7820854169). PR #44 merged at 1bfefd4 and all five main checks passed. GKE collector revision 12 is live with a separate immutable ConfigMap and 60-second pulls. Revision 11 remains the rollback target. The four core images are published and [verified by digest](enterprise-rc1/security-inventory.json). Checkout and Inventory candidates remain local. No application deployment was performed. Preserve existing Cloud Run and job digests, credentials, IAM, WIF and Spacical. No new workspace grants or shared migration. Review customer isolation, egress controls, approved artifact signing and recovery before promotion.
 
 ## 2026-12-17 Central • Enterprise pilot RC1, awaiting acceptance
 

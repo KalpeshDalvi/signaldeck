@@ -128,7 +128,7 @@
         "max_retries": 0
       },
       "signaldeck-endpoint-probe": {
-        "image": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/signaldeck-investigator@sha256:450817aafdf6af7e484a0916b6c5ef6eb2ad887421b633ce3829691feebef9ea",
+        "image": "us-central1-docker.pkg.dev/signaldeck-lab-kd/signaldeck-lab/investigator@sha256:450817aafdf6af7e484a0916b6c5ef6eb2ad887421b633ce3829691feebef9ea",
         "command": [
           "node",
           "probe-endpoint.js"
