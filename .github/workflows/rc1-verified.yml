@@ -1,0 +1,61 @@
+name: RC1 isolated build and provenance
+on:
+  push:
+    branches: [release/rc1-verified-1bfefd4]
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  build:
+    if: github.repository == 'KalpeshDalvi/signaldeck' && github.ref == 'refs/heads/release/rc1-verified-1bfefd4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [dashboard, cloud-run-read-api, cloud-run-ingest, cloud-run-investigator]
+    env:
+      NAME: ${{ matrix.name }}
+      INPUT_SHA: 1bfefd4ef6bd4a9a24d256d4e682f33bcca05a37
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Build only the fixed main archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$INPUT_SHA"
+          git diff --exit-code "$INPUT_SHA" HEAD -- . ':!.github/workflows/rc1-verified.yml' ':!.github/rc1-transfer.crt'
+          mkdir -p "$RUNNER_TEMP/src" "$RUNNER_TEMP/oci"
+          git archive "$INPUT_SHA" | tar xf - -C "$RUNNER_TEMP/src"
+          context="$RUNNER_TEMP/src"
+          if [[ "$NAME" != dashboard ]]; then context="$context/$NAME"; fi
+          docker buildx create --driver docker-container --use
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --output "type=oci,dest=$RUNNER_TEMP/image.tar" "$context"
+          tar xf "$RUNNER_TEMP/image.tar" -C "$RUNNER_TEMP/oci"
+          cd "$RUNNER_TEMP/oci"
+          digest=$(jq -er 'select(.manifests|length == 1) | .manifests[0].digest' index.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          manifest="blobs/sha256/${digest#sha256:}"
+          echo "${digest#sha256:}  $manifest" | sha256sum --check
+          jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json"' "$manifest"
+          cp "$manifest" "$GITHUB_WORKSPACE/$NAME.manifest.json"
+      - name: Attest exact OCI manifest bytes
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ matrix.name }}.manifest.json
+      - name: Encrypt the OCI archive for the operator
+        run: |
+          set -euo pipefail
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$RUNNER_TEMP/image.tar" -out "$NAME.cms" .github/rc1-transfer.crt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rc1-${{ matrix.name }}
+          path: ${{ matrix.name }}.cms
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
