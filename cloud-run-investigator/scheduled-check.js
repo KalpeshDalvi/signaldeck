@@ -59,13 +59,13 @@ export function scheduledCheck({ task, env = process.env, clock = Date.now,
       return finish(403);
     }
     const stamp = req.headers["x-cloudscheduler-scheduletime"] ?? "";
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:(?:[0-5]\d)(?:\.\d{1,9})?Z$/.test(stamp)) return finish(400);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:(?:[0-5]\d)(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(stamp)) return finish(400);
     // A scheduled fire can be offset by seconds within the UTC minute.
     const fired = Date.parse(stamp);
     const time = Math.floor(fired / 60000) * 60000;
     const now = clock();
     if (preview && now >= expires) return finish(410);
-    if (!Number.isFinite(time) || now < fired || now - time >= 60000) return finish(400);
+    if (!Number.isFinite(time) || now < time || now - time >= 60000) return finish(400);
     if (time <= lastSuccess) return finish(204);
     if (busy) return finish(503);
     busy = true;
