@@ -190,6 +190,10 @@ jobs:
         run: node --test scripts/test-release-postgres.mjs
       - name: Restore a synthetic archive into a separate database and compare grants
         run: bash scripts/test-release-restore.sh
+      - name: Replay scheduled monitoring on offline PostgreSQL
+        run: |
+          docker build --iidfile "$RUNNER_TEMP/check-image" cloud-run-investigator
+          bash scripts/test-scheduled-checks.sh "$(cat "$RUNNER_TEMP/check-image")"
 
   mvp-browser:
     runs-on: ubuntu-latest

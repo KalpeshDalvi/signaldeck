@@ -2,7 +2,7 @@ FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY core.js ai-analyst.js job.js cloud-run-capture.js capture-cloud-run.js endpoint-probe.js probe-endpoint.js endpoint-audit.js ./
+COPY core.js ai-analyst.js job.js cloud-run-capture.js capture-cloud-run.js endpoint-probe.js probe-endpoint.js scheduled-check.js endpoint-audit.js ./
 # Runtime entrypoints use node directly. Do not ship package manager dependencies.
 RUN apk upgrade --no-cache busybox busybox-binsh ssl_client \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
