@@ -15,7 +15,7 @@ const headers = {
   "x-cloudscheduler-jobname": env.SIGNALDECK_SCHEDULER_JOB,
   "x-cloudscheduler-scheduletime": slot
 };
-async function fixture(t, execute, task = "probe") {
+async function fixture(t, execute, task = "probe", settings = env, clock = () => Date.parse(slot) + 2000) {
   const verifier = {
     async verifyIdToken({ idToken, audience }) {
       assert.equal(audience, env.SIGNALDECK_SCHEDULER_AUDIENCE);
@@ -26,7 +26,7 @@ async function fixture(t, execute, task = "probe") {
       }) };
     }
   };
-  const server = createServer(scheduledCheck({ task, env, verifier, execute, clock: () => Date.parse(slot) + 2000 }));
+  const server = createServer(scheduledCheck({ task, env: settings, verifier, execute, clock }));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
@@ -86,4 +86,29 @@ test("failed capture can retry without disclosing exception or output", async t 
   assert.equal(await send(), 503);
   assert.equal(await send(), 204);
   assert.equal(calls, 2);
+});
+
+test("preview is time limited, cannot have database settings and always passes --preview", async t => {
+  let now = Date.parse(slot);
+  const clock = () => now;
+  const settings = { ...env, SIGNALDECK_PREVIEW_UNTIL: new Date(now + 60000).toISOString() };
+  for (const task of ["probe-preview", "capture-preview"]) {
+    for (const invalid of [env, { ...settings, PGPASSWORD: "fixture" }, { ...settings, DATABASE_URL: "fixture" },
+      { ...settings, SIGNALDECK_PREVIEW_UNTIL: new Date(now + 86400001).toISOString() }]) {
+      assert.throws(() => scheduledCheck({ task, env: invalid, clock }));
+    }
+    let calls = 0;
+    const send = await fixture(t, async (_bin, args, options) => {
+      calls++;
+      assert.deepEqual(args.slice(1), ["--preview"]);
+      assert.equal(options.timeout, task === "probe-preview" ? 40000 : 110000);
+      return {};
+    }, task, settings, clock);
+    assert.equal(await send(), 204);
+    now += 60000;
+    assert.equal(await send(), 410);
+    now -= 60000;
+    assert.equal(calls, 1);
+  }
+  assert.throws(() => scheduledCheck({ task: "capture", env: settings, clock }));
 });

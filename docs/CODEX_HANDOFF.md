@@ -2,7 +2,7 @@
 
 ## December 28, 2026 Central · Cost control
 
-The signed RC1 reader and ingest revisions ending in rc1-signed-4298394 were confirmed at 100%. Both dashboards still use their original serving revisions. The [signed build](https://github.com/KalpeshDalvi/signaldeck/actions/runs/50649019129) was based on main 1bfefd4. Pause additional rollout while reviewing costs. The [request-billed check option](enterprise-rc1/request-billed-checks.md) is locally tested only. Existing schedules, billing, IAM, Spacical and stored data remain unchanged. Keep one-minute probes and instance CPU for Spacical until validated alternatives pass.
+The signed RC1 reader and ingest revisions ending in rc1-signed-4298394 were confirmed at 100%. Both dashboards still use their original serving revisions. The [signed build](https://github.com/KalpeshDalvi/signaldeck/actions/runs/50649019129) was based on main 1bfefd4. Pause additional rollout while reviewing costs. The [request-billed check option](enterprise-rc1/request-billed-checks.md) passed 32 local investigator tests plus a network-isolated PostgreSQL 16 replay. Both previews, workspace denial, IAP incident, two-sample recovery, Cloud Run capture and duplicate suppression across worker restarts passed. Cloud identity, timing and savings still require a private pilot. Existing schedules, billing, IAM, Spacical and stored data remain unchanged. Keep one-minute probes and instance CPU for Spacical until validated alternatives pass.
 
 ## 2026-12-17 Central • Enterprise pilot RC1, awaiting acceptance
 

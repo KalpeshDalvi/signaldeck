@@ -14,3 +14,22 @@ Cloud Run Jobs bill at least one minute per instance. Two schedules at one and f
 4. Use an isolated workspace and separate test schedule first. Confirm that authenticated calls pass a verifiable Google token and the expected Scheduler headers through Cloud Run. Require wrong audience, caller and job failures, valid calls returning 204 only after successful completion, and alarms on missed slots, audit warnings, stale source data, failures and duplicate evidence. A per-instance replay guard cannot replace database deduplication. Validate a restart and a same-slot retry. Confirm recovery across two adjacent healthy slots and compare previous and new incident timestamps and source IDs.
 5. Compare actual request-billed seconds, latency and collector health over a representative day. Require the same detection coverage and a lower projected bill before cutover. Capture original scheduler target, auth, retry policy, timeout, schedule and timezone in a restricted record. Change one existing schedule at a time after a completed run, starting with capture. Never run a parallel writer on the live workspace. Check successful persistence and recent observations across at least two intervals per schedule. Preserve original job invoker permissions through the rollback window.
 6. On errors, overlap, missed slots, high latency or missing evidence, restore the previous target, OAuth settings and deadline on that schedule and verify the next two successful executions. Keep data intact. Do not disable billing, remove IAM grants or delete resources automatically.
+
+## Reproduce the offline gate
+
+From a clean checkout, run the following commands. The replay creates a PostgreSQL 16 cluster on tmpfs, applies the migrations there and stops the test container on exit. The handler runs the real CLI workers with their separate database roles. The test substitutes only the identity verifier, clock and external data sources. The test sources are outside the image build context.
+
+```sh
+npm ci --prefix cloud-run-investigator --omit=dev --no-audit --no-fund
+npm test --prefix cloud-run-investigator
+docker build -t signaldeck-checks:offline cloud-run-investigator
+bash scripts/test-scheduled-checks.sh "$(docker image inspect --format '{{.Id}}' signaldeck-checks:offline)"
+```
+
+Require no rows from either preview or an unauthorized workspace. One simulated IAP failure must open an incident, a replay must leave the count unchanged, and two consecutive healthy observations must resolve it. Replaying a Cloud Run error must preserve exactly one application evidence record. Two generic failure lines are expected for the authorization denials. Local milliseconds exclude Google identity, Cloud Logging, network, Cloud SQL latency and platform startup.
+
+## Read-only trial before any writer
+
+Use the separate startup arguments `scheduled-check.js,probe-preview` and `scheduled-check.js,capture-preview`. Use the approved endpoint or restricted log view and a dedicated trial workspace identifier. Omit all database settings, secrets and SQL attachments. Supply an absolute UTC `SIGNALDECK_PREVIEW_UNTIL` no more than 24 hours ahead. Use separate date-limited Scheduler triggers, then pause them. Expiry returns 410 and prevents worker execution. It does not stop Scheduler requests. A preview cannot write, and a writer refuses the preview expiry variable. The preview checks execution only. It does not validate database writes or audit enrichment. An HTTP 204 means the check executed, even when the website was down.
+
+For each trial service, compare the Cloud Run billable instance time with its expected invocation count. Check the Scheduler attempts and 204 responses independently. Missing, failed or late calls invalidate the comparison. Include cold starts and separately account for production write and audit overhead. Stop rollout if the forecast including that overhead is above the original job floor or if one-minute slot coverage is uncertain.

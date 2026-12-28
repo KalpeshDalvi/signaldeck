@@ -11,7 +11,17 @@ const run = promisify(execFile);
 // No request field controls the program, mode, workspace or monitored target.
 export function scheduledCheck({ task, env = process.env, clock = Date.now,
   verifier = new OAuth2Client(), execute = run }) {
-  const file = files.get(task);
+  const preview = task === "probe-preview" || task === "capture-preview";
+  const kind = preview ? task.slice(0, -8) : task;
+  const file = files.get(kind);
+  const expires = Date.parse(env.SIGNALDECK_PREVIEW_UNTIL ?? "");
+  // A preview must never have a DB connection, and cannot keep running
+  // indefinitely if a temporary Scheduler target is left enabled.
+  if (preview ? (!Number.isFinite(expires) || expires > clock() + 86400000 ||
+    Object.keys(env).some(k => k.startsWith("PG") || k === "DATABASE_URL"))
+    : env.SIGNALDECK_PREVIEW_UNTIL !== undefined) {
+    throw new Error("Invalid scheduled preview configuration");
+  }
   const audience = env.SIGNALDECK_SCHEDULER_AUDIENCE;
   const email = env.SIGNALDECK_SCHEDULER_CALLER;
   const job = env.SIGNALDECK_SCHEDULER_JOB;
@@ -41,7 +51,10 @@ export function scheduledCheck({ task, env = process.env, clock = Date.now,
       return finish(401);
     }
     if (req.headers["x-cloudscheduler-jobname"] !== job) return finish(403);
-    const time = Date.parse(req.headers["x-cloudscheduler-scheduletime"] ?? "");
+    const stamp = req.headers["x-cloudscheduler-scheduletime"] ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:\.0{1,9})?Z$/.test(stamp)) return finish(400);
+    const time = Date.parse(stamp);
+    if (preview && clock() >= expires) return finish(410);
     const age = clock() - time;
     if (!Number.isFinite(time) || time % 60000 !== 0 || age < -5000 || age >= 60000) return finish(400);
     if (time <= lastSuccess) return finish(204);
@@ -50,8 +63,8 @@ export function scheduledCheck({ task, env = process.env, clock = Date.now,
     try {
       // Preserve the CLI's commit, audit and cleanup ordering. Never forward
       // arbitrary stdout, stderr, job input or error details to HTTP callers.
-      const { stderr } = await execute(process.execPath, [program], {
-        env, timeout: task === "probe" ? 40000 : 110000, maxBuffer: 65536
+      const { stderr } = await execute(process.execPath, preview ? [program, "--preview"] : [program], {
+        env, timeout: kind === "probe" ? 40000 : 110000, maxBuffer: 65536
       });
       if (stderr) console.warn("Scheduled check completed with warnings", task);
       lastSuccess = time;
@@ -66,7 +79,7 @@ export function scheduledCheck({ task, env = process.env, clock = Date.now,
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3) throw new Error("Specify probe or capture");
+  if (process.argv.length !== 3) throw new Error("Specify one scheduled check");
   const server = createServer(scheduledCheck({ task: process.argv[2] }));
   server.listen(Number(process.env.PORT || 8080), "0.0.0.0");
   process.once("SIGTERM", () => server.close());
