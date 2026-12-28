@@ -33,3 +33,16 @@ Require no rows from either preview or an unauthorized workspace. One simulated 
 Use the separate startup arguments `scheduled-check.js,probe-preview` and `scheduled-check.js,capture-preview`. Use the approved endpoint or restricted log view and a dedicated trial workspace identifier. Omit all database settings, secrets and SQL attachments. Supply an absolute UTC `SIGNALDECK_PREVIEW_UNTIL` no more than 24 hours ahead. Use separate date-limited Scheduler triggers, then pause them. Expiry returns 410 and prevents worker execution. It does not stop Scheduler requests. A preview cannot write, and a writer refuses the preview expiry variable. The preview checks execution only. It does not validate database writes or audit enrichment. An HTTP 204 means the check executed, even when the website was down.
 
 For each trial service, compare the Cloud Run billable instance time with its expected invocation count. Check the Scheduler attempts and 204 responses independently. Missing, failed or late calls invalidate the comparison. Include cold starts and separately account for production write and audit overhead. Stop rollout if the forecast including that overhead is above the original job floor or if one-minute slot coverage is uncertain.
+
+## Verify coverage independently of HTTP responses
+
+For an approved trial, inspect each revision separately. Choose aligned UTC boundaries inside the active trial, at most a day apart. Allow log ingestion time and query a few minutes beyond the last slot. The example uses environment variables for approved non-secret resource names and RFC3339 timestamps.
+
+```sh
+set -o pipefail
+gcloud logging read "resource.type=\"cloud_run_revision\" AND resource.labels.revision_name=\"$REVISION\" AND timestamp>=\"$START\" AND timestamp<\"$LOG_END\" AND jsonPayload.scheduledCheck:*" \
+  --project="$PROJECT" --limit=5000 --format='json(jsonPayload.scheduledCheck)' |
+  node scripts/check-monitor-coverage.mjs "$TASK" "$START" "$END"
+```
+
+A nonzero exit blocks acceptance. Count distinct slots, exclude database duplicates and reject warnings, missed slots, late completion and malformed data. Compare the result with Scheduler attempts and service errors. Confirm stored observations and audit evidence separately during writer verification. The report contains only counters and completion latency. Never replace a missing observation with a scheduled timestamp.

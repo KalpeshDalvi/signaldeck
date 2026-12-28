@@ -12,6 +12,12 @@ async function main() {
     }
   }
   const observation = await observeEndpoint(target);
+  // Never backdate a late observation to a different minute. The job
+  // entrypoint keeps its existing behavior when run outside the HTTP worker.
+  const slot = process.env.SIGNALDECK_PROBE_SLOT_MS;
+  if (slot !== undefined && Math.floor(Date.parse(observation.observedAt) / 60000) * 60000 !== Number(slot)) {
+    throw new Error("Probe started outside its scheduled minute");
+  }
   if (args.length) {
     console.log(JSON.stringify(observation));
     return;
@@ -20,7 +26,7 @@ async function main() {
   await client.connect();
   try {
     const result = await persistEndpointObservation(client, target, observation);
-    console.log(JSON.stringify({ diagnostic: observation.diagnostic, outcome: result }));
+    console.log(JSON.stringify({ diagnostic: observation.diagnostic, outcome: result, ...(slot === undefined ? {} : { observedAt: observation.observedAt }) }));
 
     try {
       const auditTarget = endpointAuditTarget(target);

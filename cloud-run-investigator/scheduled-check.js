@@ -6,6 +6,7 @@ import { OAuth2Client } from "google-auth-library";
 
 const files = new Map([["probe", "probe-endpoint.js"], ["capture", "capture-cloud-run.js"]]);
 const run = promisify(execFile);
+const outcomes = new Set(["recorded", "opened", "resolved", "finding_added", "duplicate"]);
 
 // Deploy one private service per task, each with its own identity and SQL role.
 // No request field controls the program, mode, workspace or monitored target.
@@ -56,16 +57,27 @@ export function scheduledCheck({ task, env = process.env, clock = Date.now,
     const time = Date.parse(stamp);
     if (preview && clock() >= expires) return finish(410);
     const age = clock() - time;
-    if (!Number.isFinite(time) || time % 60000 !== 0 || age < -5000 || age >= 60000) return finish(400);
+    if (!Number.isFinite(time) || time % 60000 !== 0 || age < 0 || age >= 60000) return finish(400);
     if (time <= lastSuccess) return finish(204);
     if (busy) return finish(503);
     busy = true;
     try {
       // Preserve the CLI's commit, audit and cleanup ordering. Never forward
       // arbitrary stdout, stderr, job input or error details to HTTP callers.
-      const { stderr } = await execute(process.execPath, preview ? [program, "--preview"] : [program], {
-        env, timeout: kind === "probe" ? 40000 : 110000, maxBuffer: 65536
+      const { stdout, stderr } = await execute(process.execPath, preview ? [program, "--preview"] : [program], {
+        env: kind === "probe" ? { ...env, SIGNALDECK_PROBE_SLOT_MS: String(time) } : env,
+        timeout: kind === "probe" ? 40000 : 110000, maxBuffer: 65536
       });
+      const check = { task, slot: time, completedDelayMs: clock() - time, warnings: Boolean(stderr) };
+      if (kind === "probe") {
+        const result = JSON.parse(stdout.split("\n", 1)[0]);
+        check.observedDelayMs = Date.parse(result.observedAt) - time;
+        if (!(check.observedDelayMs >= 0 && check.observedDelayMs < 60000)) throw new Error("Missed slot");
+        if (!preview && !outcomes.has(result.outcome)) throw new Error("Unknown outcome");
+        check.duplicate = !preview && result.outcome === "duplicate";
+      }
+      // Emit only timing and coverage. A replay is not a new observation.
+      console.log(JSON.stringify({ scheduledCheck: check }));
       if (stderr) console.warn("Scheduled check completed with warnings", task);
       lastSuccess = time;
       return finish(204);

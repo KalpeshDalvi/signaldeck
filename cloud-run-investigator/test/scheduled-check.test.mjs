@@ -66,7 +66,7 @@ test("probe waits for completion, prevents overlap and drops a successful replay
     calls++;
     started.resolve(args);
     await finish.promise;
-    return { stdout: "private observation" };
+    return { stdout: JSON.stringify({ observedAt: slot, outcome: "recorded" }) + "\nprivate observation" };
   });
   const pending = send();
   assert.match((await started.promise)[0], /\/probe-endpoint\.js$/);
@@ -102,7 +102,7 @@ test("preview is time limited, cannot have database settings and always passes -
       calls++;
       assert.deepEqual(args.slice(1), ["--preview"]);
       assert.equal(options.timeout, task === "probe-preview" ? 40000 : 110000);
-      return {};
+      return { stdout: JSON.stringify({ observedAt: slot }) };
     }, task, settings, clock);
     assert.equal(await send(), 204);
     now += 60000;
@@ -111,4 +111,17 @@ test("preview is time limited, cannot have database settings and always passes -
     assert.equal(calls, 1);
   }
   assert.throws(() => scheduledCheck({ task: "capture", env: settings, clock }));
+});
+
+test("a successful child process cannot mask a missed probe minute or unrecognized outcome", async t => {
+  for (const result of [
+    { observedAt: "2026-12-28T14:31:00Z", outcome: "recorded" },
+    { observedAt: slot, outcome: "unknown" }, { outcome: "duplicate" }
+  ]) {
+    const send = await fixture(t, async (_bin, _args, options) => {
+      assert.equal(options.env.SIGNALDECK_PROBE_SLOT_MS, String(Date.parse(slot)));
+      return { stdout: JSON.stringify(result) };
+    });
+    assert.equal(await send(), 503);
+  }
 });
