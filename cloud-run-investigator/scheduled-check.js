@@ -51,13 +51,21 @@ export function scheduledCheck({ task, env = process.env, clock = Date.now,
     } catch {
       return finish(401);
     }
-    if (req.headers["x-cloudscheduler-jobname"] !== job) return finish(403);
+    // Scheduler can send just the job ID. Bind it to the configured caller
+    // project and the exact service audience verified above.
+    const received = req.headers["x-cloudscheduler-jobname"];
+    const short = job.split("/").at(-1);
+    if (received !== job && !(received === short && job.split("/")[1] === email.split("@")[1].split(".")[0])) {
+      return finish(403);
+    }
     const stamp = req.headers["x-cloudscheduler-scheduletime"] ?? "";
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:\.0{1,9})?Z$/.test(stamp)) return finish(400);
-    const time = Date.parse(stamp);
-    if (preview && clock() >= expires) return finish(410);
-    const age = clock() - time;
-    if (!Number.isFinite(time) || time % 60000 !== 0 || age < 0 || age >= 60000) return finish(400);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:(?:[0-5]\d)(?:\.\d{1,9})?Z$/.test(stamp)) return finish(400);
+    // A scheduled fire can be offset by seconds within the UTC minute.
+    const fired = Date.parse(stamp);
+    const time = Math.floor(fired / 60000) * 60000;
+    const now = clock();
+    if (preview && now >= expires) return finish(410);
+    if (!Number.isFinite(time) || now < fired || now - time >= 60000) return finish(400);
     if (time <= lastSuccess) return finish(204);
     if (busy) return finish(503);
     busy = true;

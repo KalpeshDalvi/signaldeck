@@ -125,3 +125,18 @@ test("a successful child process cannot mask a missed probe minute or unrecogniz
     assert.equal(await send(), 503);
   }
 });
+
+test("Scheduler short ID and offset share a UTC minute with the canonical job", async t => {
+  let calls = 0;
+  const send = await fixture(t, async () => {
+    calls++;
+    return { stdout: JSON.stringify({ observedAt: "2026-12-28T14:30:01.800Z", outcome: "recorded" }) };
+  });
+  const actual = { ...headers, "x-cloudscheduler-jobname": "check",
+    "x-cloudscheduler-scheduletime": "2026-12-28T14:30:01.554211Z" };
+  assert.equal(await send({ headers: { ...actual, "x-cloudscheduler-jobname": "projects/other/locations/us-central1/jobs/check" } }), 403);
+  assert.equal(await send({ headers: { ...actual, "x-cloudscheduler-scheduletime": "2026-12-28T14:30:02.001Z" } }), 400);
+  assert.equal(await send({ headers: actual }), 204);
+  assert.equal(await send(), 204);
+  assert.equal(calls, 1);
+});
