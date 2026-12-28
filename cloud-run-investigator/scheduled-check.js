@@ -1,0 +1,73 @@
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { OAuth2Client } from "google-auth-library";
+
+const files = new Map([["probe", "probe-endpoint.js"], ["capture", "capture-cloud-run.js"]]);
+const run = promisify(execFile);
+
+// Deploy one private service per task, each with its own identity and SQL role.
+// No request field controls the program, mode, workspace or monitored target.
+export function scheduledCheck({ task, env = process.env, clock = Date.now,
+  verifier = new OAuth2Client(), execute = run }) {
+  const file = files.get(task);
+  const audience = env.SIGNALDECK_SCHEDULER_AUDIENCE;
+  const email = env.SIGNALDECK_SCHEDULER_CALLER;
+  const job = env.SIGNALDECK_SCHEDULER_JOB;
+  if (!file || !/^https:\/\/[a-z0-9.-]+\.run\.app$/.test(audience ?? "") ||
+      !/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(email ?? "") ||
+      !/^projects\/[a-z0-9-]+\/locations\/[a-z0-9-]+\/jobs\/[A-Za-z0-9_-]+$/.test(job ?? "") ||
+      env.SIGNALDECK_CAPTURE_FROM || env.SIGNALDECK_CAPTURE_TO) {
+    throw new Error("Invalid scheduled check configuration");
+  }
+  const program = fileURLToPath(new URL(file, import.meta.url));
+  let lastSuccess = -1;
+  let busy = false;
+  return async (req, res) => {
+    const finish = status => {
+      res.writeHead(status, { "Cache-Control": "no-store" });
+      res.end();
+    };
+    if (req.method !== "POST" || req.url !== "/run") return finish(404);
+    if (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) !== 0) return finish(400);
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+    if (!token) return finish(401);
+    try {
+      const ticket = await verifier.verifyIdToken({ idToken: token, audience });
+      const claims = ticket.getPayload();
+      if (claims?.email_verified !== true || claims.email !== email) return finish(403);
+    } catch {
+      return finish(401);
+    }
+    if (req.headers["x-cloudscheduler-jobname"] !== job) return finish(403);
+    const time = Date.parse(req.headers["x-cloudscheduler-scheduletime"] ?? "");
+    const age = clock() - time;
+    if (!Number.isFinite(time) || time % 60000 !== 0 || age < -5000 || age >= 60000) return finish(400);
+    if (time <= lastSuccess) return finish(204);
+    if (busy) return finish(503);
+    busy = true;
+    try {
+      // Preserve the CLI's commit, audit and cleanup ordering. Never forward
+      // arbitrary stdout, stderr, job input or error details to HTTP callers.
+      const { stderr } = await execute(process.execPath, [program], {
+        env, timeout: task === "probe" ? 40000 : 110000, maxBuffer: 65536
+      });
+      if (stderr) console.warn("Scheduled check completed with warnings", task);
+      lastSuccess = time;
+      return finish(204);
+    } catch {
+      console.error("Scheduled check failed", task);
+      return finish(503);
+    } finally {
+      busy = false;
+    }
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.length !== 3) throw new Error("Specify probe or capture");
+  const server = createServer(scheduledCheck({ task: process.argv[2] }));
+  server.listen(Number(process.env.PORT || 8080), "0.0.0.0");
+  process.once("SIGTERM", () => server.close());
+}

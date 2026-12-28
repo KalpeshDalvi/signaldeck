@@ -1,5 +1,9 @@
 # SignalDeck -> Codex / VS Code continuity handoff
 
+## December 28, 2026 Central · Cost control
+
+The signed RC1 reader and ingest revisions ending in rc1-signed-4298394 were confirmed at 100%. Both dashboards still use their original serving revisions. The [signed build](https://github.com/KalpeshDalvi/signaldeck/actions/runs/50649019129) was based on main 1bfefd4. Pause additional rollout while reviewing costs. The [request-billed check option](enterprise-rc1/request-billed-checks.md) is locally tested only. Existing schedules, billing, IAM, Spacical and stored data remain unchanged. Keep one-minute probes and instance CPU for Spacical until validated alternatives pass.
+
 ## 2026-12-17 Central • Enterprise pilot RC1, awaiting acceptance
 
 Start with the [engineering report](enterprise-rc1/README.md), [operator gates](enterprise-rc1/operations.md), [security boundaries](enterprise-rc1/security-review.md) and [issue checklist](https://github.com/KalpeshDalvi/signaldeck/issues/7#issuecomment-7820854169). [Draft PR #44](https://github.com/KalpeshDalvi/signaldeck/pull/44) reconciles both stacks against main 727f93e. Application build input 9767d3c was tested locally. Check GitHub for final CI. No RC merge or production change. Earlier checkpoints below describe historical stages, including older pending approvals. Do not replay migrations, replace WIF or redeploy prior feature branches from those notes.
